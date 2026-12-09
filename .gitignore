@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# SoundForge runtime workspace (keep audio-bible.yaml tracked in game repos)
+.sound-agent/state.sqlite*
+.sound-agent/manifest.json
+.sound-agent/workspace/
+studio_workspace/
+
+# Local planning & spec docs (kept local-only, excluded from GitHub)
+docs/PRD.md
+docs/TECH_SPEC_*.md
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

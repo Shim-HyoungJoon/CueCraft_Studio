@@ -1,0 +1,3497 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CueCraft Studio</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #09090b;
+      --surface: #111114;
+      --elevated: #18181c;
+      --hover: #222229;
+      --border: rgba(255, 255, 255, 0.09);
+      --border-strong: rgba(255, 255, 255, 0.18);
+      --text: #f4f4f5;
+      --text-2: #b8b8c2;
+      --text-3: #90909d;
+      --primary-bg: #f4f4f5;
+      --primary-fg: #09090b;
+      --accent: #818cf8;
+      --accent-soft: rgba(129, 140, 248, 0.16);
+      --emerald: #34d399;
+      --emerald-soft: rgba(52, 211, 153, 0.14);
+      --amber: #fbbf24;
+      --amber-soft: rgba(251, 191, 36, 0.14);
+      --rose: #fb7185;
+      --rose-soft: rgba(251, 113, 133, 0.14);
+      --cyan: #38bdf8;
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+    }
+
+    * { box-sizing: border-box; }
+    html { color-scheme: dark; }
+    html, body { height: 100%; margin: 0; }
+    code {
+      background: var(--elevated);
+      color: #c7d2fe;
+      padding: 2px 6px;
+      border-radius: 5px;
+      font-size: 11.5px;
+    }
+
+    body {
+      font-family: "Pretendard Variable", "Pretendard", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.22); }
+
+    .mono, .num { font-variant-numeric: tabular-nums; }
+
+    /* Top Bar */
+    header {
+      height: 52px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 20px;
+      background: rgba(9, 9, 11, 0.85);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      gap: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .brand-logo {
+      width: 26px;
+      height: 26px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, #f4f4f5 0%, #a5b4fc 100%);
+      color: #09090b;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .brand-name {
+      font-weight: 650;
+      font-size: 14px;
+      letter-spacing: -0.02em;
+      white-space: nowrap;
+    }
+    .brand-sep { color: var(--border-strong); }
+    .brand-proj {
+      color: var(--text-2);
+      font-size: 13px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 240px;
+    }
+    .status-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      color: var(--text-2);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      cursor: pointer;
+      transition: border-color 0.15s, color 0.15s;
+    }
+    .status-chip:hover { border-color: var(--border-strong); color: var(--text); }
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--amber);
+    }
+    .status-dot.on { background: var(--emerald); box-shadow: 0 0 8px rgba(52, 211, 153, 0.5); }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* Buttons */
+    button {
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 550;
+      color: var(--text);
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 6px 12px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background 0.14s, border-color 0.14s, color 0.14s, opacity 0.14s;
+      white-space: nowrap;
+    }
+    button:hover:not(:disabled) { background: var(--hover); border-color: var(--border-strong); }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    button.ghost {
+      background: transparent;
+      border-color: transparent;
+      color: var(--text-2);
+    }
+    button.ghost:hover:not(:disabled) { background: var(--elevated); color: var(--text); border-color: var(--border); }
+
+    button.primary {
+      background: var(--primary-bg);
+      color: var(--primary-fg);
+      border-color: var(--primary-bg);
+      font-weight: 600;
+    }
+    button.primary:hover:not(:disabled) { background: #e4e4e7; border-color: #e4e4e7; }
+
+    button.accent {
+      background: var(--accent-soft);
+      color: #c7d2fe;
+      border-color: rgba(129, 140, 248, 0.35);
+    }
+    button.accent:hover:not(:disabled) { background: rgba(129, 140, 248, 0.24); }
+
+    button.approve {
+      background: var(--emerald-soft);
+      color: var(--emerald);
+      border-color: rgba(52, 211, 153, 0.35);
+    }
+    button.approve:hover:not(:disabled) { background: rgba(52, 211, 153, 0.22); }
+
+    button.reject {
+      background: var(--rose-soft);
+      color: var(--rose);
+      border-color: rgba(251, 113, 133, 0.35);
+    }
+    button.reject:hover:not(:disabled) { background: rgba(251, 113, 133, 0.22); }
+
+    button.sm { padding: 4px 10px; font-size: 11.5px; }
+    button.icon-btn { width: 32px; height: 32px; padding: 0; }
+    button.pill-btn { border-radius: 999px; }
+
+    /* Inputs */
+    input[type="text"], input[type="number"], select, textarea {
+      width: 100%;
+      font-family: inherit;
+      font-size: 13px;
+      color: var(--text);
+      background-color: var(--elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 7px 10px;
+      outline: none;
+      transition: border-color 0.15s;
+      color-scheme: dark;
+    }
+    input::placeholder, textarea::placeholder {
+      color: var(--text-3);
+      opacity: 1;
+    }
+    input[type="text"]:focus, input[type="number"]:focus, select:focus, textarea:focus {
+      border-color: rgba(129, 140, 248, 0.65);
+    }
+    select {
+      cursor: pointer;
+      background-color: var(--elevated);
+      color: var(--text);
+    }
+    select option, select optgroup {
+      background-color: #18181c;
+      color: #f4f4f5;
+    }
+    input[type="file"] {
+      width: 100%;
+      font-family: inherit;
+      font-size: 12.5px;
+      color: var(--text-2);
+      background-color: var(--bg);
+      border: 1px dashed var(--border-strong);
+      border-radius: var(--radius-sm);
+      padding: 8px;
+      cursor: pointer;
+    }
+    input[type="file"]::file-selector-button {
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 550;
+      color: var(--text);
+      background-color: var(--elevated);
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      padding: 5px 12px;
+      margin-right: 10px;
+      cursor: pointer;
+    }
+    input[type="file"]::file-selector-button:hover {
+      background-color: var(--hover);
+    }
+    label.field-label {
+      display: block;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--text-2);
+      margin-bottom: 5px;
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.2);
+      outline: none;
+      cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--primary-bg);
+      border: 2px solid var(--bg);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+      transition: transform 0.1s;
+    }
+    input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.15); }
+    input[type="range"]::-moz-range-track {
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.2);
+    }
+    input[type="range"]::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--primary-bg);
+      border: 2px solid var(--bg);
+    }
+
+    /* App Layout */
+    .shell {
+      display: grid;
+      grid-template-columns: 268px 1fr;
+      flex: 1;
+      min-height: 0;
+    }
+
+    /* Left Library Rail */
+    aside.library {
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .lib-head {
+      padding: 12px 12px 10px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .lib-title-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-2);
+      letter-spacing: 0.02em;
+    }
+    .lib-search {
+      padding: 6px 10px !important;
+      font-size: 12px !important;
+      background: var(--bg) !important;
+    }
+    .lib-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px;
+    }
+    .set-group { margin-bottom: 10px; }
+    .set-header {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-2);
+      padding: 5px 6px;
+      border-radius: 7px;
+      letter-spacing: 0.02em;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      cursor: pointer;
+      user-select: none;
+      transition: background 0.12s, color 0.12s;
+    }
+    .set-header:hover { background: var(--elevated); color: var(--text); }
+    .set-header-left {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+      flex: 1;
+    }
+    .set-chevron {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 14px;
+      height: 14px;
+      font-size: 10px;
+      color: var(--text-3);
+      transition: transform 0.14s ease;
+      flex-shrink: 0;
+    }
+    .set-group.collapsed .set-chevron { transform: rotate(-90deg); }
+    .set-title {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      text-transform: uppercase;
+    }
+    .set-meta {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .set-count {
+      font-size: 10.5px;
+      color: var(--text-3);
+      padding: 1px 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.05);
+    }
+    .set-items {
+      margin-top: 2px;
+      padding-left: 6px;
+    }
+    .set-group.collapsed .set-items { display: none; }
+    .del-icon-btn {
+      width: 22px;
+      height: 22px;
+      padding: 0;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-3);
+      font-size: 12px;
+      line-height: 1;
+      opacity: 0.35;
+      flex-shrink: 0;
+      transition: opacity 0.12s, color 0.12s, background 0.12s, border-color 0.12s;
+    }
+    .set-header:hover .del-icon-btn,
+    .ver-row:hover .del-icon-btn,
+    .ver-row.active .del-icon-btn { opacity: 0.85; }
+    .del-icon-btn:hover {
+      opacity: 1 !important;
+      color: var(--rose) !important;
+      background: var(--rose-soft) !important;
+      border-color: rgba(251, 113, 133, 0.32) !important;
+    }
+    .lib-collapse-btn {
+      font-size: 10.5px;
+      padding: 2px 7px;
+      border-radius: 6px;
+      color: var(--text-3);
+    }
+    .ver-row {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 6px 6px 8px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      transition: background 0.12s;
+      margin-bottom: 2px;
+      border: 1px solid transparent;
+    }
+    .ver-row:hover { background: var(--elevated); }
+    .ver-row.active {
+      background: rgba(129, 140, 248, 0.14);
+      border-color: rgba(129, 140, 248, 0.42);
+    }
+    .ver-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      background: var(--text-3);
+    }
+    .ver-dot.approved { background: var(--emerald); }
+    .ver-dot.rejected { background: var(--rose); }
+    .ver-main { min-width: 0; flex: 1; }
+    .ver-name {
+      font-size: 12.5px;
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ver-sub {
+      font-size: 11px;
+      color: var(--text-3);
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .ver-dur {
+      font-size: 11px;
+      color: var(--text-3);
+      flex-shrink: 0;
+    }
+
+    /* Main Workspace */
+    main.workspace {
+      overflow-y: auto;
+      padding: 20px 28px 36px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .stage-container {
+      width: 100%;
+      max-width: 1000px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    /* Frontier Prompt Composer */
+    .composer-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 14px 16px;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    .composer-card:focus-within {
+      border-color: rgba(129, 140, 248, 0.42);
+      box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.08);
+    }
+    .composer-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .segmented {
+      display: inline-flex;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .seg-btn {
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-2);
+      border-radius: 999px;
+      padding: 4px 12px;
+      font-size: 12px;
+      font-weight: 550;
+    }
+    .seg-btn:hover:not(.active) {
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text);
+      border-color: transparent;
+    }
+    .seg-btn.active,
+    .seg-btn.active:hover {
+      background: #272730;
+      color: #ffffff;
+      border-color: rgba(255, 255, 255, 0.14);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+    }
+
+    .prompt-input {
+      width: 100%;
+      background: transparent !important;
+      border: none !important;
+      padding: 2px 0 8px !important;
+      font-size: 14.5px !important;
+      line-height: 1.55;
+      min-height: 54px;
+      max-height: 140px;
+      resize: vertical;
+      color: var(--text);
+    }
+    .prompt-input::placeholder { color: var(--text-3); }
+
+    .composer-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+    .composer-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .mini-ctrl {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 3px 6px 3px 9px;
+      font-size: 12px;
+      color: var(--text-2);
+    }
+    .mini-ctrl select, .mini-ctrl input {
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      background-color: var(--elevated);
+      border-radius: 6px;
+      padding: 3px 8px;
+      font-size: 12px;
+      width: auto;
+      color: var(--text);
+    }
+    .mini-ctrl input[type="number"] { width: 62px; text-align: right; padding: 3px 6px; }
+
+    .advanced-drawer {
+      display: none;
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px dashed var(--border);
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 10px;
+    }
+    .advanced-drawer.open { display: grid; }
+
+    /* Inline Quote / Recommendation Drawer */
+    .inline-sheet {
+      display: none;
+      margin-top: 12px;
+      padding: 12px 14px;
+      border-radius: var(--radius-md);
+      background: var(--elevated);
+      border: 1px solid var(--border-strong);
+      font-size: 12.5px;
+    }
+    .inline-sheet.visible { display: block; }
+    .sheet-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 8px 14px;
+      margin-bottom: 10px;
+    }
+    .kv-label { font-size: 11px; color: var(--text-3); display: block; }
+    .kv-val { color: var(--text); font-weight: 500; word-break: break-word; }
+
+    /* Cards */
+    .panel-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 16px 18px;
+    }
+
+    /* Empty Welcome */
+    .empty-hero {
+      padding: 56px 24px;
+      text-align: center;
+      color: var(--text-2);
+      border: 1px dashed var(--border-strong);
+      border-radius: var(--radius-lg);
+      background: rgba(17, 17, 20, 0.5);
+    }
+    .empty-hero h2 {
+      margin: 0 0 8px;
+      font-size: 18px;
+      font-weight: 600;
+      color: var(--text);
+      letter-spacing: -0.02em;
+    }
+    .empty-hero p { margin: 0; font-size: 13px; color: var(--text-2); }
+
+    /* Stage Header */
+    .stage-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    .stage-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .stage-title {
+      font-size: 16px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+    }
+    .tag-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 550;
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      color: var(--text-2);
+    }
+    .tag-pill.ok { background: var(--emerald-soft); border-color: rgba(52, 211, 153, 0.3); color: var(--emerald); }
+    .tag-pill.warn { background: var(--amber-soft); border-color: rgba(251, 191, 36, 0.3); color: var(--amber); }
+    .tag-pill.bad { background: var(--rose-soft); border-color: rgba(251, 113, 133, 0.3); color: var(--rose); }
+
+    .ab-cluster {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .vol-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--text-3);
+      font-size: 11.5px;
+      width: 112px;
+    }
+
+    /* Waveform */
+    .wave-box {
+      position: relative;
+      height: 156px;
+      border-radius: var(--radius-md);
+      background: #070709;
+      border: 1px solid var(--border);
+      overflow: hidden;
+      user-select: none;
+    }
+    canvas#waveCanvas { width: 100%; height: 100%; display: block; cursor: ew-resize; }
+
+    .transport-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 12px;
+    }
+    .transport-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .time-readout {
+      font-size: 12px;
+      color: var(--text-2);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .time-readout strong { color: var(--text); font-weight: 600; }
+
+    /* Editing Deck (Tabs: Trim / EQ / Advanced) */
+    .deck-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    .deck-panel { display: none; }
+    .deck-panel.active { display: block; }
+
+    .trim-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 12px 16px;
+    }
+    .slider-field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .slider-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+    }
+    .slider-top span:first-child { color: var(--text-2); }
+    .slider-val { color: var(--text); font-weight: 600; font-size: 12px; }
+
+    /* Live EQ Studio */
+    .eq-canvas-wrap {
+      position: relative;
+      height: 118px;
+      border-radius: var(--radius-md);
+      background: #070709;
+      border: 1px solid var(--border);
+      overflow: hidden;
+      margin-bottom: 12px;
+    }
+    canvas#eqCanvas { width: 100%; height: 100%; display: block; }
+    .eq-bypass-tag {
+      position: absolute;
+      top: 8px;
+      right: 10px;
+      font-size: 10.5px;
+      font-weight: 650;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--amber-soft);
+      color: var(--amber);
+      border: 1px solid rgba(251, 191, 36, 0.35);
+      display: none;
+    }
+    .eq-bypass-tag.show { display: inline-block; }
+
+    .eq-presets-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    .preset-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chip-btn {
+      padding: 4px 10px;
+      font-size: 11.5px;
+      border-radius: 999px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text-2);
+    }
+    .chip-btn:hover:not(.active) { color: var(--text); border-color: var(--border-strong); background: var(--elevated); }
+    .chip-btn.active,
+    .chip-btn.active:hover {
+      background: var(--accent-soft);
+      border-color: rgba(129, 140, 248, 0.5);
+      color: #e0e7ff;
+    }
+
+    .eq-sliders-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 12px;
+    }
+    @media (max-width: 820px) {
+      .eq-sliders-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .shell { grid-template-columns: 1fr; }
+      aside.library { max-height: 220px; border-right: none; border-bottom: 1px solid var(--border); }
+    }
+    .eq-band-card {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .eq-band-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 4px;
+    }
+    .eq-band-name { font-size: 12px; font-weight: 600; color: var(--text); }
+    .eq-band-hz { font-size: 10.5px; color: var(--text-3); }
+    .eq-band-db { font-size: 12px; font-weight: 650; color: var(--accent); text-align: right; }
+
+    .deck-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+    .edit-summary { font-size: 12px; color: var(--text-2); }
+
+    /* Bottom Review & Export Grid */
+    .bottom-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    @media (max-width: 820px) { .bottom-grid { grid-template-columns: 1fr; } }
+
+    .section-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      margin: 0 0 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .feedback-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin: 10px 0;
+    }
+    .fb-chip {
+      font-size: 11px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text-2);
+      cursor: pointer;
+      user-select: none;
+      transition: all 0.12s;
+    }
+    .fb-chip:hover { color: var(--text); border-color: var(--border-strong); }
+    .fb-chip.pos.selected { background: var(--emerald-soft); border-color: rgba(52, 211, 153, 0.45); color: var(--emerald); }
+    .fb-chip.neg.selected { background: var(--rose-soft); border-color: rgba(251, 113, 133, 0.45); color: var(--rose); }
+
+    /* Collapsible QA Details */
+    details.qa-details {
+      margin-top: 12px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+    details.qa-details summary {
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--text-2);
+      user-select: none;
+    }
+    details.qa-details summary:hover { color: var(--text); }
+    details.qa-details summary::-webkit-details-marker { display: none; }
+    .qa-body { margin-top: 10px; font-size: 12px; color: var(--text-2); line-height: 1.7; }
+    .qa-body strong { color: var(--text); font-weight: 550; }
+    .warn-list { margin: 6px 0 0; padding-left: 16px; color: var(--amber); font-size: 11.5px; }
+
+    /* Adaptation Chips */
+    .adapt-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      border: 1px solid rgba(129, 140, 248, 0.35);
+      color: #c7d2fe;
+      margin: 2px 4px 2px 0;
+    }
+    .adapt-chip button {
+      background: transparent;
+      border: none;
+      padding: 0 2px;
+      font-size: 11px;
+      color: var(--text-2);
+    }
+    .adapt-chip button:hover { color: var(--rose); background: transparent; }
+
+    /* Modals */
+    dialog {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-lg);
+      padding: 20px 22px;
+      width: min(680px, 92vw);
+      max-height: 86vh;
+      overflow-y: auto;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+    }
+    dialog::backdrop { background: rgba(0, 0, 0, 0.72); backdrop-filter: blur(4px); }
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+    .modal-head h3 { margin: 0; font-size: 15px; font-weight: 650; }
+    .settings-pane { display: none; }
+    .settings-pane.active { display: block; }
+
+    .pref-rule-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 11px;
+      border-radius: var(--radius-sm);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      margin-bottom: 6px;
+      font-size: 12px;
+    }
+    .pref-rule-row.disabled { opacity: 0.48; }
+
+    pre.report-pre {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      padding: 12px;
+      border-radius: var(--radius-sm);
+      overflow: auto;
+      max-height: 46vh;
+      font-size: 11.5px;
+      white-space: pre-wrap;
+      color: var(--text-2);
+    }
+
+    .row { display: flex; align-items: center; gap: 8px; }
+    .row > .grow { flex: 1; }
+    .check-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--text-2);
+      cursor: pointer;
+    }
+    .check-row input[type="checkbox"] { width: auto; accent-color: var(--accent); cursor: pointer; }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      background: var(--elevated);
+      border: 1px solid var(--border-strong);
+      color: var(--text);
+      padding: 11px 16px;
+      border-radius: var(--radius-md);
+      font-size: 12.5px;
+      max-width: 420px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+      opacity: 0;
+      transform: translateY(8px);
+      pointer-events: none;
+      transition: opacity 0.18s, transform 0.18s;
+      z-index: 100;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); pointer-events: auto; }
+    .toast.err { border-color: rgba(251, 113, 133, 0.55); color: #fecdd3; }
+  </style>
+</head>
+<body>
+  <!-- Minimal Frontier Top Bar -->
+  <header>
+    <div class="brand">
+      <div class="brand-logo" aria-hidden="true">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+          <path d="M4 12v0M8 8v8M12 4v16M16 9v6M20 12v0"/>
+        </svg>
+      </div>
+      <span class="brand-name">CueCraft Studio</span>
+      <span class="brand-sep">/</span>
+      <span id="projectTitle" class="brand-proj">로딩 중...</span>
+      <span id="workerChip" class="status-chip" onclick="openSettingsModal('worker')" title="워커 연결 설정">
+        <span id="workerDot" class="status-dot"></span>
+        <span id="workerLabel">로컬 모드</span>
+      </span>
+    </div>
+
+    <div class="header-actions">
+      <button class="ghost sm" onclick="document.getElementById('uploadModal').showModal()">+ 업로드</button>
+      <button class="ghost sm" id="prefsBtn" onclick="openPrefsModal()">취향 학습 (0)</button>
+      <button class="ghost sm" onclick="openSettingsModal('bible')">설정</button>
+      <button class="ghost icon-btn" onclick="refreshState()" title="새로고침">↻</button>
+    </div>
+  </header>
+
+  <div class="shell">
+    <!-- Dedicated Clean Asset Library -->
+    <aside class="library">
+      <div class="lib-head">
+        <div class="lib-title-row">
+          <div style="display:flex; align-items:center; gap:6px;">
+            <span>라이브러리</span>
+            <span id="libCount" class="num set-count">0</span>
+          </div>
+          <button id="toggleAllSetsBtn" class="ghost lib-collapse-btn" onclick="toggleAllSets()" title="모든 그룹 접기/펼치기">모두 접기</button>
+        </div>
+        <input id="libSearch" class="lib-search" type="text" placeholder="에셋 검색..." oninput="renderTree()" />
+      </div>
+      <div id="treeContainer" class="lib-list">
+        <div style="padding:20px 10px; color:var(--text-3); text-align:center; font-size:12px;">
+          아직 생성된 사운드가 없습니다.
+        </div>
+      </div>
+    </aside>
+
+    <!-- Focused Main Workspace -->
+    <main class="workspace">
+      <div class="stage-container">
+
+        <!-- Frontier AI Prompt Composer (Auto-First) -->
+        <section class="composer-card">
+          <div class="composer-top">
+            <div class="row" style="gap:8px; flex-wrap:wrap;">
+              <span id="autoModeBadge" class="tag-pill" style="background:var(--accent-soft); border-color:rgba(129,140,248,0.4); color:#e0e7ff;">
+                ✨ AI 자동 판단
+              </span>
+              <span id="autoModeHint" style="font-size:12px; color:var(--text-3);">
+                프롬프트를 읽고 SFX·BGM·최적 모델과 길이를 알아서 선택합니다
+              </span>
+            </div>
+            <button class="ghost sm" id="advToggleBtn" onclick="toggleAdvancedComposer()">세부 설정 ▾</button>
+          </div>
+
+          <textarea
+            id="promptInput"
+            class="prompt-input"
+            placeholder="원하는 사운드를 자유롭게 입력하세요... (예: 묵직한 철검 패링 소리 / 긴장감 있는 보스전 오케스트라 BGM / 깔끔한 버튼 클릭음)"
+          ></textarea>
+
+          <div class="composer-bar">
+            <div class="composer-controls">
+              <div class="mini-ctrl">
+                <span>생성 개수</span>
+                <select id="countSelect">
+                  <option value="1" selected>1개</option>
+                  <option value="2">2개</option>
+                  <option value="3">3개</option>
+                </select>
+              </div>
+              <button class="ghost sm" id="resetAutoBtn" style="display:none;" onclick="resetComposerToAuto()">자동으로 되돌리기</button>
+            </div>
+            <button class="primary pill-btn" onclick="requestEstimate()">사운드 만들기 →</button>
+          </div>
+
+          <!-- Hidden-by-default Manual Override Drawer -->
+          <div id="advComposer" class="advanced-drawer">
+            <div style="grid-column: 1 / -1; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+              <div class="segmented" role="tablist">
+                <button id="tabAuto" class="seg-btn active" onclick="setGenMode('auto')">자동</button>
+                <button id="tabSfx" class="seg-btn" onclick="setGenMode('sfx')">SFX</button>
+                <button id="tabBgm" class="seg-btn" onclick="setGenMode('bgm')">BGM / 루프</button>
+              </div>
+              <button class="ghost sm" onclick="requestRecommendation()">✨ 맞춤 추천 보기</button>
+            </div>
+            <div>
+              <label class="field-label" for="providerSelect">생성 모델</label>
+              <select id="providerSelect" onchange="updateAutoModeBadge()"></select>
+            </div>
+            <div>
+              <label class="field-label" for="durationInput">길이 (초 · 비우면 자동)</label>
+              <input id="durationInput" class="num" type="number" min="0.5" max="120" step="0.1" placeholder="자동" oninput="updateAutoModeBadge()" />
+            </div>
+            <div>
+              <label class="field-label" for="setSlugInput">세트 이름 (선택)</label>
+              <input id="setSlugInput" type="text" placeholder="자동 생성" />
+            </div>
+            <div>
+              <label class="field-label" for="presetSelect">납품 프리셋</label>
+              <select id="presetSelect" onchange="updateAutoModeBadge()"></select>
+            </div>
+            <div id="sfxRankRow">
+              <label class="field-label" for="oversampleSelect">취향 리랭킹</label>
+              <select id="oversampleSelect">
+                <option value="" selected>자동</option>
+                <option value="1">1x 기본</option>
+                <option value="2">2x 품질·취향 상위 선별</option>
+              </select>
+            </div>
+            <div id="bgmBpmWrap" style="display:none;">
+              <label class="field-label" for="bgmBpmInput">BPM (선택)</label>
+              <input id="bgmBpmInput" type="number" min="40" max="240" placeholder="자동" />
+            </div>
+            <div id="bgmLoopWrap" style="display:none;">
+              <label class="field-label" for="bgmLoopMsInput">루프 크로스페이드 (ms)</label>
+              <input id="bgmLoopMsInput" type="number" min="0" max="4000" step="100" value="1000" />
+            </div>
+          </div>
+
+          <!-- Inline Recommendation Sheet -->
+          <div id="recBox" class="inline-sheet">
+            <div class="sheet-grid">
+              <div><span class="kv-label">추천 엔진</span><span id="recEngine" class="kv-val"></span></div>
+              <div id="recInstRow" style="display:none;"><span class="kv-label">추천 악기</span><span id="recInst" class="kv-val"></span></div>
+              <div id="recPackRow" style="display:none;"><span class="kv-label">샘플팩</span><span id="recPacks" class="kv-val" style="color:var(--emerald);"></span></div>
+              <div><span class="kv-label">믹싱 팁</span><span id="recMix" class="kv-val" style="color:var(--text-2);"></span></div>
+            </div>
+            <div class="row" style="justify-content:flex-end;">
+              <button class="ghost sm" onclick="document.getElementById('recBox').classList.remove('visible')">닫기</button>
+              <button class="primary sm" onclick="applyRecommendation()">추천 설정 적용</button>
+            </div>
+          </div>
+
+          <!-- Inline Quote Confirmation Sheet -->
+          <div id="quoteBox" class="inline-sheet">
+            <div id="qAutoBanner" style="display:none; padding:9px 11px; border-radius:var(--radius-sm); background:var(--accent-soft); border:1px solid rgba(129,140,248,0.32); margin-bottom:10px;">
+              <div id="qAutoHeadline" style="font-size:12.5px; font-weight:600; color:#e0e7ff;"></div>
+              <div id="qAutoReason" style="font-size:11.5px; color:var(--text-2); margin-top:2px;"></div>
+            </div>
+            <div class="sheet-grid">
+              <div><span class="kv-label">모델 · 라이선스</span><span id="qModel" class="kv-val"></span></div>
+              <div><span class="kv-label">예상 비용</span><span id="qCost" class="kv-val num"></span></div>
+            </div>
+            <div style="margin-bottom:8px;">
+              <span class="kv-label">적용 프롬프트</span>
+              <div id="qPrompt" style="color:var(--text-2); font-size:12px;"></div>
+            </div>
+            <div id="qNegRow" style="display:none; margin-bottom:8px;">
+              <span class="kv-label">제외 조건</span>
+              <div id="qNegPrompt" style="color:var(--amber); font-size:12px;"></div>
+            </div>
+            <div id="qAdaptBox" style="display:none; margin-bottom:8px;">
+              <span class="kv-label">반영된 학습 취향 (클릭 해제 가능)</span>
+              <div id="qAdaptChips" style="margin-top:4px;"></div>
+            </div>
+            <div id="qWarnings" style="color:var(--amber); font-size:11.5px; margin-bottom:8px;"></div>
+            <div class="row" style="justify-content:flex-end;">
+              <button class="ghost sm" onclick="cancelQuote()">취소</button>
+              <button class="primary sm" id="confirmGenBtn" onclick="executeQuote()">지금 생성하기</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Empty Welcome Stage -->
+        <section id="emptyStage" class="empty-hero">
+          <h2>사운드를 생성하거나 왼쪽에서 선택하세요</h2>
+          <p>위 프롬프트로 SFX·BGM을 생성하면 파형 길이 자르기, 실시간 EQ 톤 조정, 승인 및 게임 폴더 내보내기를 바로 할 수 있습니다.</p>
+        </section>
+
+        <!-- Active Audio Editor Stage -->
+        <div id="editorStage" style="display:none; flex-direction:column; gap:16px;">
+
+          <!-- Waveform & Transport Card -->
+          <section class="panel-card">
+            <div class="stage-top">
+              <div class="stage-title-wrap">
+                <span id="curVerId" class="stage-title"></span>
+                <span id="curParent" style="font-size:12px; color:var(--text-3);"></span>
+                <span id="curSpecPill" class="tag-pill num"></span>
+                <span id="curReviewBadge" class="tag-pill"></span>
+              </div>
+
+              <div class="ab-cluster">
+                <div class="segmented" title="단축키 1 / 2로 A/B 비교">
+                  <button id="slotABtn" class="seg-btn" onclick="switchSlot('A')">A</button>
+                  <button id="slotBBtn" class="seg-btn" onclick="switchSlot('B')">B</button>
+                </div>
+                <button class="ghost sm" onclick="assignSlot('A')" title="현재 버전을 A 슬롯에 저장">→A</button>
+                <button class="ghost sm" onclick="assignSlot('B')" title="현재 버전을 B 슬롯에 저장">→B</button>
+                <div class="vol-wrap" title="모니터 볼륨">
+                  <span>🔊</span>
+                  <input id="monitorVol" type="range" min="0" max="1" step="0.02" value="0.85" />
+                </div>
+                <button id="deleteCurVerBtn" class="ghost sm" onclick="deleteVersion(currentVersionId)" title="현재 버전 삭제" style="color:var(--text-3);">삭제</button>
+              </div>
+            </div>
+
+            <div class="wave-box">
+              <canvas id="waveCanvas"></canvas>
+            </div>
+
+            <div class="transport-bar">
+              <div class="transport-left">
+                <button id="playToggleBtn" class="primary pill-btn" onclick="togglePlay()">▶ 재생 (Space)</button>
+                <button id="loopBtn" class="ghost sm pill-btn" onclick="toggleLoop()">🔁 루프 OFF</button>
+                <button id="loopSeamBtn" class="ghost sm pill-btn" style="display:none;" onclick="playLoopSeamJump()" title="루프 이음새 확인">루프 이음새 점프</button>
+                <button id="applySilenceBtn" class="sm pill-btn" style="display:none; color:var(--amber); border-color:rgba(251,191,36,0.38);" onclick="applySilenceCandidate()">✂ 앞 무음 자르기</button>
+              </div>
+              <div class="time-readout num">
+                <span id="playheadInfo">0 ms — 0 ms</span>
+                <strong id="selectedDurInfo">0.00s</strong>
+              </div>
+            </div>
+          </section>
+
+          <!-- Tabbed Editing Deck: Trim / Live EQ / Advanced DSP -->
+          <section class="panel-card">
+            <div class="deck-header">
+              <div class="segmented" role="tablist">
+                <button id="deckTabTrim" class="seg-btn active" onclick="setDeckTab('trim')">✂ 길이 · 볼륨</button>
+                <button id="deckTabEq" class="seg-btn" onclick="setDeckTab('eq')">🎛 EQ · 음색</button>
+                <button id="deckTabAdv" class="seg-btn" onclick="setDeckTab('adv')">⚙ 고급 DSP</button>
+              </div>
+              <div class="row" style="gap:6px;">
+                <button id="eqBypassBtn" class="ghost sm pill-btn" onclick="toggleEqBypass()" title="EQ·게인 적용 전/후 실시간 비교">원본 비교 (Bypass)</button>
+                <button class="ghost sm" onclick="resetEdits()">편집 초기화</button>
+              </div>
+            </div>
+
+            <!-- Panel 1: Trim & Volume -->
+            <div id="deckTrim" class="deck-panel active">
+              <div class="trim-grid">
+                <div class="slider-field">
+                  <div class="slider-top">
+                    <span>시작점 (Trim Start)</span>
+                    <span id="trimStartLabel" class="slider-val num">0 ms</span>
+                  </div>
+                  <input id="trimStartRange" type="range" min="0" max="1000" step="1" value="0" oninput="onTrimSlider('start', this.value)" />
+                  <input id="trimStartMs" class="num" type="number" min="0" step="1" value="0" oninput="onTrimNumber('start', this.value)" />
+                </div>
+
+                <div class="slider-field">
+                  <div class="slider-top">
+                    <span>끝점 (Trim End)</span>
+                    <span id="trimEndLabel" class="slider-val num">1000 ms</span>
+                  </div>
+                  <input id="trimEndRange" type="range" min="1" max="1000" step="1" value="1000" oninput="onTrimSlider('end', this.value)" />
+                  <input id="trimEndMs" class="num" type="number" min="1" step="1" value="1000" oninput="onTrimNumber('end', this.value)" />
+                </div>
+
+                <div class="slider-field">
+                  <div class="slider-top">
+                    <span>페이드 인 (ms)</span>
+                    <span id="fadeInLabel" class="slider-val num">0 ms</span>
+                  </div>
+                  <input id="fadeInMs" type="range" min="0" max="500" step="5" value="0" oninput="onFadeOrGainChange()" />
+                </div>
+
+                <div class="slider-field">
+                  <div class="slider-top">
+                    <span>페이드 아웃 (ms)</span>
+                    <span id="fadeOutLabel" class="slider-val num">20 ms</span>
+                  </div>
+                  <input id="fadeOutMs" type="range" min="0" max="1000" step="5" value="20" oninput="onFadeOrGainChange()" />
+                </div>
+
+                <div class="slider-field">
+                  <div class="slider-top">
+                    <span>볼륨 게인 (실시간 미리듣기)</span>
+                    <span id="gainDbLabel" class="slider-val num">0.0 dB</span>
+                  </div>
+                  <input id="gainDb" type="range" min="-12" max="12" step="0.5" value="0" oninput="onFadeOrGainChange()" />
+                </div>
+              </div>
+            </div>
+
+            <!-- Panel 2: Live 3-Band EQ + Cut Filters -->
+            <div id="deckEq" class="deck-panel">
+              <div class="eq-canvas-wrap">
+                <canvas id="eqCanvas"></canvas>
+                <span id="eqBypassTag" class="eq-bypass-tag">BYPASS (원본 청취 중)</span>
+              </div>
+
+              <div class="eq-presets-row">
+                <div id="eqPresetChips" class="preset-chips"></div>
+                <span style="font-size:11.5px; color:var(--text-3);">재생 중 슬라이더를 움직이면 실시간으로 적용됩니다</span>
+              </div>
+
+              <div class="eq-sliders-grid">
+                <div class="eq-band-card">
+                  <div class="eq-band-head">
+                    <span class="eq-band-name">로우컷</span>
+                    <span class="eq-band-hz">High-Pass</span>
+                  </div>
+                  <input id="procHighpass" type="range" min="0" max="1000" step="10" value="0" oninput="onEqChange()" />
+                  <div id="hpValLabel" class="eq-band-db num">OFF</div>
+                </div>
+
+                <div class="eq-band-card">
+                  <div class="eq-band-head">
+                    <span class="eq-band-name">저역 Low</span>
+                    <span class="eq-band-hz">120 Hz</span>
+                  </div>
+                  <input id="eqLowDb" type="range" min="-12" max="12" step="0.5" value="0" oninput="onEqChange()" />
+                  <div id="eqLowLabel" class="eq-band-db num">0.0 dB</div>
+                </div>
+
+                <div class="eq-band-card">
+                  <div class="eq-band-head">
+                    <span class="eq-band-name">중역 Mid</span>
+                    <span class="eq-band-hz">1.2 kHz</span>
+                  </div>
+                  <input id="eqMidDb" type="range" min="-12" max="12" step="0.5" value="0" oninput="onEqChange()" />
+                  <div id="eqMidLabel" class="eq-band-db num">0.0 dB</div>
+                </div>
+
+                <div class="eq-band-card">
+                  <div class="eq-band-head">
+                    <span class="eq-band-name">고역 High</span>
+                    <span class="eq-band-hz">4.8 kHz</span>
+                  </div>
+                  <input id="eqHighDb" type="range" min="-12" max="12" step="0.5" value="0" oninput="onEqChange()" />
+                  <div id="eqHighLabel" class="eq-band-db num">0.0 dB</div>
+                </div>
+
+                <div class="eq-band-card">
+                  <div class="eq-band-head">
+                    <span class="eq-band-name">하이컷</span>
+                    <span class="eq-band-hz">Low-Pass</span>
+                  </div>
+                  <input id="procLowpass" type="range" min="1500" max="20000" step="100" value="20000" oninput="onEqChange()" />
+                  <div id="lpValLabel" class="eq-band-db num">OFF</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Panel 3: Advanced DSP (Tucked Cleanly Away) -->
+            <div id="deckAdv" class="deck-panel">
+              <div class="trim-grid">
+                <div>
+                  <label class="field-label" for="procRoomMix">룸 리버브 (%)</label>
+                  <input id="procRoomMix" class="num" type="number" min="0" max="80" step="5" value="0" oninput="updateEditSummary()" />
+                </div>
+                <div>
+                  <label class="field-label" for="procLoopMs">루프 크로스페이드 (ms)</label>
+                  <input id="procLoopMs" class="num" type="number" min="0" max="5000" step="100" value="0" oninput="updateEditSummary()" />
+                </div>
+                <div>
+                  <label class="field-label" for="procLufs">목표 LUFS</label>
+                  <select id="procLufs" onchange="updateEditSummary()">
+                    <option value="">미적용</option>
+                    <option value="-14">-14 LUFS (BGM)</option>
+                    <option value="-16">-16 LUFS (BGM soft)</option>
+                    <option value="-20">-20 LUFS (환경음)</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="field-label" for="procPreset">변환 프리셋</label>
+                  <select id="procPreset"></select>
+                </div>
+              </div>
+              <div class="row" style="margin-top:14px; gap:16px; flex-wrap:wrap;">
+                <label class="check-row"><input id="attenuatePeak" type="checkbox" checked /> 피크 감쇠 (-1 dBFS)</label>
+                <label class="check-row"><input id="useLoudnorm" type="checkbox" /> 2-pass loudnorm</label>
+                <label class="check-row"><input id="useTruePeakLimit" type="checkbox" checked /> 4x True-Peak 리미터</label>
+              </div>
+            </div>
+
+            <!-- Persistent Save Bar -->
+            <div class="deck-footer">
+              <span id="editSummary" class="edit-summary">파형 길이 또는 EQ를 조정한 뒤 새 버전으로 저장하세요.</span>
+              <button class="primary" id="saveProcBtn" onclick="saveProcessedVersion()">새 버전으로 저장</button>
+            </div>
+          </section>
+
+          <!-- Bottom Clean Review + Export Grid -->
+          <div class="bottom-grid">
+            <section class="panel-card">
+              <h3 class="section-title">
+                <span>승인 &amp; 취향 피드백</span>
+                <button class="ghost sm" id="anchorPinBtn" onclick="toggleReferenceAnchor()">⭐ 기준 앵커</button>
+              </h3>
+              <div class="row">
+                <button class="approve grow" onclick="submitReview(true)">✓ 승인 (Approve)</button>
+                <button class="reject grow" onclick="submitReview(false)">✕ 반려 (Reject)</button>
+              </div>
+              <div id="feedbackChips" class="feedback-chips"></div>
+              <input id="reviewNote" type="text" placeholder="검토 메모 (선택)" />
+            </section>
+
+            <section class="panel-card">
+              <h3 class="section-title">
+                <span>게임 폴더 내보내기</span>
+                <span id="qaBadge" class="tag-pill"></span>
+              </h3>
+              <div class="row">
+                <input id="exportPath" class="grow" type="text" placeholder="SFX/Combat/sword_hit_01.wav" />
+                <button class="primary" id="exportBtn" onclick="exportCurrentVersion()">내보내기</button>
+              </div>
+              <div class="row" style="justify-content:space-between; margin-top:8px; flex-wrap:wrap;">
+                <span id="exportInfo" style="font-size:11.5px; color:var(--text-3);"></span>
+                <label class="check-row" style="font-size:11.5px;">
+                  <input id="forceExport" type="checkbox" /> 덮어쓰기
+                </label>
+              </div>
+
+              <details class="qa-details">
+                <summary>
+                  <span id="qaQuickSummary" class="num">QA 요약 확인</span>
+                  <span>상세 QA · 스펙트로그램 ▾</span>
+                </summary>
+                <div class="qa-body">
+                  <div id="qaMetrics"></div>
+                  <ul id="qaWarnings" class="warn-list"></ul>
+                  <div style="margin-top:8px;">
+                    <button class="ghost sm" onclick="toggleSpectrogram()">스펙트로그램 보기</button>
+                  </div>
+                  <div id="specWrap" style="display:none; margin-top:8px;">
+                    <img id="specImg" alt="Spectrogram" style="width:100%; border-radius:8px; border:1px solid var(--border);" />
+                  </div>
+                </div>
+              </details>
+            </section>
+          </div>
+
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Upload Audio Modal -->
+  <dialog id="uploadModal" style="max-width:460px;">
+    <div class="modal-head">
+      <h3>기존 오디오 업로드 (Ingest)</h3>
+      <button class="ghost icon-btn" onclick="document.getElementById('uploadModal').close()">✕</button>
+    </div>
+    <div style="display:flex; flex-direction:column; gap:10px;">
+      <div>
+        <label class="field-label" for="upFile">오디오 파일 (WAV / OGG / MP3)</label>
+        <input id="upFile" type="file" accept="audio/*" onchange="autoFillUploadSlug(this)" />
+      </div>
+      <div class="row">
+        <div class="grow">
+          <label class="field-label" for="upSet">세트 이름</label>
+          <input id="upSet" type="text" placeholder="custom" />
+        </div>
+        <div class="grow">
+          <label class="field-label" for="upAsset">에셋 이름</label>
+          <input id="upAsset" type="text" placeholder="hit_01" />
+        </div>
+      </div>
+      <div class="row" style="justify-content:flex-end; margin-top:8px;">
+        <button class="ghost" onclick="document.getElementById('uploadModal').close()">취소</button>
+        <button class="primary" onclick="uploadWav()">업로드</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Preferences & Hub Modal -->
+  <dialog id="prefsModal">
+    <div class="modal-head">
+      <h3>취향 프로필 &amp; 글로벌 Hub</h3>
+      <div class="row" style="gap:10px;">
+        <label class="check-row">
+          <input id="prefsMasterToggle" type="checkbox" onchange="togglePrefsMaster(this.checked)" />
+          자동 반영 ON
+        </label>
+        <button class="ghost icon-btn" onclick="document.getElementById('prefsModal').close()">✕</button>
+      </div>
+    </div>
+
+    <div id="prefsSummary" class="num" style="font-size:12px; color:var(--text-2); margin-bottom:12px;"></div>
+
+    <div class="field-label" style="margin-bottom:6px;">학습된 취향 규칙 (동일 피드백 2회 이상 자동 활성)</div>
+    <div id="prefsRulesList" style="max-height:190px; overflow-y:auto; margin-bottom:12px;"></div>
+
+    <div class="field-label">엔진별 승인률</div>
+    <div id="prefsEngineStats" style="font-size:12px; color:var(--text-2); margin-bottom:14px;"></div>
+
+    <div style="border-top:1px solid var(--border); padding-top:12px; margin-bottom:12px;">
+      <div class="field-label">글로벌 Hub 동기화 (원본 WAV 미전송 · 익명 통계만 공유)</div>
+      <div class="row">
+        <input id="hubUrlInput" class="grow" type="text" placeholder="Hub URL (비우면 로컬 전용)" />
+        <button class="primary sm" onclick="saveHubAndSync()">저장 &amp; 동기화</button>
+      </div>
+      <label class="check-row" style="margin-top:8px;">
+        <input id="hubShareSignals" type="checkbox" />
+        익명 피드백/비교쌍 공유에 참여
+      </label>
+    </div>
+
+    <div style="border-top:1px solid var(--border); padding-top:12px;">
+      <div class="field-label">오프라인 팀 데이터 취합 / 공용 스냅샷</div>
+      <div class="row" style="flex-wrap:wrap;">
+        <button class="sm" onclick="downloadTelemetryBundle()">📥 익명 학습 데이터 내보내기 (.json)</button>
+        <button class="sm" onclick="document.getElementById('priorsFileInput').click()">📤 공용 취향 스냅샷 불러오기 (.json)</button>
+        <input id="priorsFileInput" type="file" accept=".json,application/json" style="display:none;" onchange="uploadPriorsSnapshot(this)" />
+      </div>
+    </div>
+
+    <div class="row" style="justify-content:space-between; margin-top:16px;">
+      <button class="reject sm" onclick="resetPrefs(false)">활성 규칙 초기화</button>
+      <button class="ghost sm" onclick="document.getElementById('prefsModal').close()">닫기</button>
+    </div>
+  </dialog>
+
+  <!-- Unified Project Settings Modal (Bible / Profile / Worker / Compliance) -->
+  <dialog id="settingsModal">
+    <div class="modal-head">
+      <h3>프로젝트 설정</h3>
+      <button class="ghost icon-btn" onclick="document.getElementById('settingsModal').close()">✕</button>
+    </div>
+
+    <div class="segmented" style="margin-bottom:16px;">
+      <button id="setTabBible" class="seg-btn active" onclick="switchSettingsTab('bible')">Audio Bible</button>
+      <button id="setTabProfile" class="seg-btn" onclick="switchSettingsTab('profile')">🔍 게임 분석</button>
+      <button id="setTabWorker" class="seg-btn" onclick="switchSettingsTab('worker')">워커 설정 (Local/Modal)</button>
+      <button id="setTabCompliance" class="seg-btn" onclick="switchSettingsTab('compliance')">저작권 리포트</button>
+    </div>
+
+    <!-- Pane: Audio Bible -->
+    <div id="paneBible" class="settings-pane active">
+      <div style="display:flex; flex-direction:column; gap:10px;">
+        <div><label class="field-label">장르</label><input id="bGenre" type="text" /></div>
+        <div><label class="field-label">톤 키워드 (쉼표 구분)</label><input id="bTone" type="text" /></div>
+        <div><label class="field-label">재질 / 악기 팔레트 (쉼표 구분)</label><input id="bMaterials" type="text" /></div>
+        <div><label class="field-label">어택 &amp; 잔향 지침</label><input id="bAttack" type="text" /></div>
+        <div><label class="field-label">금지 요소 (쉼표 구분)</label><input id="bForbidden" type="text" /></div>
+        <div><label class="field-label">기본 출력 폴더</label><input id="bOutputDir" type="text" /></div>
+        <div class="row" style="justify-content:flex-end; margin-top:6px;">
+          <button class="primary" onclick="saveBible()">저장</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Pane: Game Profile Auto-Analyzer -->
+    <div id="paneProfile" class="settings-pane">
+      <div style="display:flex; flex-direction:column; gap:10px;">
+        <div>
+          <label class="field-label" for="gpDescInput">게임 한 줄 설명 (선택 · 프로젝트 폴더와 함께 분석)</label>
+          <input id="gpDescInput" type="text" placeholder="예: 동양 무협 다크 액션 RPG, 실사 3D, 철검 패링 전투 중심" />
+        </div>
+        <div class="row">
+          <button class="primary sm" onclick="runGameProfileAnalysis(false)">프로젝트 자동 분석</button>
+          <button class="approve sm" onclick="runGameProfileAnalysis(true)">분석 후 Audio Bible에 적용</button>
+        </div>
+        <div id="gpResultBox" style="padding:12px; border-radius:var(--radius-sm); background:var(--bg); border:1px solid var(--border); font-size:12px; color:var(--text-2); line-height:1.7;">
+          아직 분석된 게임 프로필이 없습니다.
+        </div>
+      </div>
+    </div>
+
+    <!-- Pane: Worker & Budget -->
+    <div id="paneWorker" class="settings-pane">
+      <div style="display:flex; flex-direction:column; gap:10px;">
+        <div id="budgetInfoLine" class="num" style="font-size:12px; color:var(--text-2); padding:8px 10px; border-radius:var(--radius-sm); background:var(--bg); border:1px solid var(--border);"></div>
+        <div>
+          <label class="field-label">실행 모드</label>
+          <select id="wMode">
+            <option value="local">local (내 PC 127.0.0.1 · 0원)</option>
+            <option value="remote">remote (Modal 서버리스 GPU / 사내 LAN GPU)</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label">워커 URL</label>
+          <input id="wUrl" type="text" placeholder="http://127.0.0.1:8100" />
+        </div>
+        <div class="row" style="justify-content:flex-end; margin-top:6px;">
+          <button class="primary" onclick="saveWorkerConfig()">저장 및 연결 확인</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Pane: Compliance -->
+    <div id="paneCompliance" class="settings-pane">
+      <pre id="complianceContent" class="report-pre">불러오는 중...</pre>
+      <div class="row" style="justify-content:flex-end; margin-top:10px;">
+        <button class="sm" onclick="downloadCompliance('md')">Markdown 다운로드</button>
+        <button class="sm" onclick="downloadCompliance('json')">JSON 다운로드</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const EQ_PRESETS = [
+      { id: "flat", label: "플랫", hp: 0, low: 0, mid: 0, high: 0, lp: 20000 },
+      { id: "punch", label: "타격감 펀치", hp: 40, low: 4.5, mid: -1.5, high: 3.0, lp: 20000 },
+      { id: "crisp", label: "선명하게", hp: 80, low: -1.0, mid: 2.0, high: 4.5, lp: 20000 },
+      { id: "soft", label: "부드럽게", hp: 0, low: 1.5, mid: -1.0, high: -4.5, lp: 11000 },
+      { id: "clean_low", label: "저음 정리", hp: 120, low: -4.0, mid: 0.5, high: 1.0, lp: 20000 },
+      { id: "retro", label: "라디오/레트로", hp: 300, low: -6.0, mid: 5.0, high: -6.0, lp: 3800 },
+    ];
+
+    let appState = null;
+    let versionMap = {};
+    let assetByVersion = {};
+    let setByVersion = {};
+    const COLLAPSED_STORAGE_KEY = "cuecraft_collapsed_sets";
+    let collapsedSets = (() => {
+      try {
+        const saved = JSON.parse(localStorage.getItem(COLLAPSED_STORAGE_KEY) || "[]");
+        return new Set(Array.isArray(saved) ? saved : []);
+      } catch {
+        return new Set();
+      }
+    })();
+    function saveCollapsedSets() {
+      try {
+        localStorage.setItem(COLLAPSED_STORAGE_KEY, JSON.stringify([...collapsedSets]));
+      } catch {}
+    }
+    let selectedFeedbackTags = new Set();
+    let currentRecommendation = null;
+    let currentVersionId = null;
+    let currentQuote = null;
+    let genMode = "auto";
+    let activeDeckTab = "trim";
+    let waveData = null;
+
+    // Web Audio Real-Time Monitoring & Live EQ Chain
+    let audioCtx = null;
+    let masterGain = null;
+    let dryGain = null;
+    let wetGain = null;
+    let hpNode = null;
+    let lowShelfNode = null;
+    let midPeakNode = null;
+    let highShelfNode = null;
+    let lpNode = null;
+    let previewGainNode = null;
+    let eqBypass = false;
+    let activeEqPreset = "flat";
+
+    let bufferCache = {};
+    let activeSource = null;
+    let playAnimId = null;
+    let playheadMs = null;
+    let isLooping = false;
+    let slotA = null;
+    let slotB = null;
+    let activeSlot = null;
+    let draggingHandle = null;
+
+    function showToast(msg, isErr = false) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.className = "toast show" + (isErr ? " err" : "");
+      clearTimeout(el._timer);
+      el._timer = setTimeout(() => el.classList.remove("show"), isErr ? 8000 : 3600);
+    }
+
+    function fmtDur(ms) {
+      return `${(ms / 1000).toFixed(2)}s`;
+    }
+
+    function fmtDb(v) {
+      const n = parseFloat(v || 0);
+      return (n > 0 ? "+" : "") + n.toFixed(1) + " dB";
+    }
+
+    async function ensureAudioCtx() {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        masterGain = audioCtx.createGain();
+        masterGain.gain.value = parseFloat(document.getElementById("monitorVol").value);
+        masterGain.connect(audioCtx.destination);
+
+        dryGain = audioCtx.createGain();
+        wetGain = audioCtx.createGain();
+        dryGain.connect(masterGain);
+        wetGain.connect(masterGain);
+
+        hpNode = audioCtx.createBiquadFilter();
+        hpNode.type = "highpass";
+        hpNode.Q.value = 0.707;
+
+        lowShelfNode = audioCtx.createBiquadFilter();
+        lowShelfNode.type = "lowshelf";
+        lowShelfNode.frequency.value = 120;
+
+        midPeakNode = audioCtx.createBiquadFilter();
+        midPeakNode.type = "peaking";
+        midPeakNode.frequency.value = 1200;
+        midPeakNode.Q.value = 1.0;
+
+        highShelfNode = audioCtx.createBiquadFilter();
+        highShelfNode.type = "highshelf";
+        highShelfNode.frequency.value = 4800;
+
+        lpNode = audioCtx.createBiquadFilter();
+        lpNode.type = "lowpass";
+        lpNode.Q.value = 0.707;
+
+        previewGainNode = audioCtx.createGain();
+
+        hpNode.connect(lowShelfNode);
+        lowShelfNode.connect(midPeakNode);
+        midPeakNode.connect(highShelfNode);
+        highShelfNode.connect(lpNode);
+        lpNode.connect(previewGainNode);
+        previewGainNode.connect(wetGain);
+
+        syncLiveAudioChain();
+      }
+      if (audioCtx.state === "suspended") {
+        await audioCtx.resume();
+      }
+    }
+
+    function getEqValues() {
+      const hp = parseFloat(document.getElementById("procHighpass").value || "0");
+      const low = parseFloat(document.getElementById("eqLowDb").value || "0");
+      const mid = parseFloat(document.getElementById("eqMidDb").value || "0");
+      const high = parseFloat(document.getElementById("eqHighDb").value || "0");
+      const lpRaw = parseFloat(document.getElementById("procLowpass").value || "20000");
+      const lp = lpRaw >= 19950 ? 0 : lpRaw;
+      const gainDb = parseFloat(document.getElementById("gainDb").value || "0");
+      return { hp, low, mid, high, lp, lpRaw, gainDb };
+    }
+
+    function syncLiveAudioChain() {
+      if (!audioCtx) return;
+      const now = audioCtx.currentTime;
+      const eq = getEqValues();
+      const nyq = Math.min(22000, audioCtx.sampleRate * 0.48);
+
+      hpNode.frequency.setTargetAtTime(eq.hp > 0 ? Math.max(20, eq.hp) : 10, now, 0.015);
+      lowShelfNode.gain.setTargetAtTime(eq.low, now, 0.015);
+      midPeakNode.gain.setTargetAtTime(eq.mid, now, 0.015);
+      highShelfNode.gain.setTargetAtTime(eq.high, now, 0.015);
+      lpNode.frequency.setTargetAtTime(eq.lp > 0 ? Math.min(nyq, eq.lp) : nyq, now, 0.015);
+      previewGainNode.gain.setTargetAtTime(Math.pow(10, eq.gainDb / 20), now, 0.015);
+
+      dryGain.gain.setTargetAtTime(eqBypass ? 1.0 : 0.0, now, 0.015);
+      wetGain.gain.setTargetAtTime(eqBypass ? 0.0 : 1.0, now, 0.015);
+    }
+
+    document.getElementById("monitorVol").addEventListener("input", (e) => {
+      if (masterGain) masterGain.gain.value = parseFloat(e.target.value);
+    });
+
+    function toggleEqBypass() {
+      eqBypass = !eqBypass;
+      const btn = document.getElementById("eqBypassBtn");
+      btn.className = eqBypass ? "accent sm pill-btn" : "ghost sm pill-btn";
+      btn.textContent = eqBypass ? "원본 청취 중 (Bypass ON)" : "원본 비교 (Bypass)";
+      document.getElementById("eqBypassTag").classList.toggle("show", eqBypass);
+      syncLiveAudioChain();
+      drawEqCurve();
+    }
+
+    function renderEqPresets() {
+      const box = document.getElementById("eqPresetChips");
+      box.innerHTML = "";
+      for (const p of EQ_PRESETS) {
+        const b = document.createElement("button");
+        b.className = "chip-btn" + (activeEqPreset === p.id ? " active" : "");
+        b.textContent = p.label;
+        b.onclick = () => applyEqPreset(p.id);
+        box.appendChild(b);
+      }
+    }
+
+    function applyEqPreset(presetId) {
+      const p = EQ_PRESETS.find(x => x.id === presetId);
+      if (!p) return;
+      activeEqPreset = p.id;
+      document.getElementById("procHighpass").value = p.hp;
+      document.getElementById("eqLowDb").value = p.low;
+      document.getElementById("eqMidDb").value = p.mid;
+      document.getElementById("eqHighDb").value = p.high;
+      document.getElementById("procLowpass").value = p.lp;
+      if (eqBypass) toggleEqBypass();
+      onEqChange(false);
+    }
+
+    function onEqChange(clearPreset = true) {
+      if (clearPreset) activeEqPreset = "";
+      const eq = getEqValues();
+      document.getElementById("hpValLabel").textContent = eq.hp > 0 ? `${Math.round(eq.hp)} Hz` : "OFF";
+      document.getElementById("eqLowLabel").textContent = fmtDb(eq.low);
+      document.getElementById("eqMidLabel").textContent = fmtDb(eq.mid);
+      document.getElementById("eqHighLabel").textContent = fmtDb(eq.high);
+      document.getElementById("lpValLabel").textContent = eq.lp > 0 ? `${(eq.lp / 1000).toFixed(1)} kHz` : "OFF";
+      renderEqPresets();
+      syncLiveAudioChain();
+      drawEqCurve();
+      updateEditSummary();
+    }
+
+    // Pure JS RBJ biquad magnitude response (matches WebAudio & SciPy 1:1 even before audio plays)
+    function biquadMagDb(kind, f0, gainDb, q, freq, sr = 48000) {
+      const w0 = (2 * Math.PI * f0) / sr;
+      const cw = Math.cos(w0);
+      const sw = Math.sin(w0);
+      let b0, b1, b2, a0, a1, a2;
+      if (kind === "highpass") {
+        const alpha = sw / (2 * q);
+        b0 = (1 + cw) / 2; b1 = -(1 + cw); b2 = (1 + cw) / 2;
+        a0 = 1 + alpha; a1 = -2 * cw; a2 = 1 - alpha;
+      } else if (kind === "lowpass") {
+        const alpha = sw / (2 * q);
+        b0 = (1 - cw) / 2; b1 = 1 - cw; b2 = (1 - cw) / 2;
+        a0 = 1 + alpha; a1 = -2 * cw; a2 = 1 - alpha;
+      } else {
+        const A = Math.pow(10, gainDb / 40);
+        if (kind === "peaking") {
+          const alpha = sw / (2 * q);
+          b0 = 1 + alpha * A; b1 = -2 * cw; b2 = 1 - alpha * A;
+          a0 = 1 + alpha / A; a1 = -2 * cw; a2 = 1 - alpha / A;
+        } else if (kind === "lowshelf") {
+          const beta = Math.sqrt(2 * A) * sw;
+          b0 = A * ((A + 1) - (A - 1) * cw + beta);
+          b1 = 2 * A * ((A - 1) - (A + 1) * cw);
+          b2 = A * ((A + 1) - (A - 1) * cw - beta);
+          a0 = (A + 1) + (A - 1) * cw + beta;
+          a1 = -2 * ((A - 1) + (A + 1) * cw);
+          a2 = (A + 1) + (A - 1) * cw - beta;
+        } else {
+          const beta = Math.sqrt(2 * A) * sw;
+          b0 = A * ((A + 1) + (A - 1) * cw + beta);
+          b1 = -2 * A * ((A - 1) + (A + 1) * cw);
+          b2 = A * ((A + 1) + (A - 1) * cw - beta);
+          a0 = (A + 1) - (A - 1) * cw + beta;
+          a1 = 2 * ((A - 1) - (A + 1) * cw);
+          a2 = (A + 1) - (A - 1) * cw - beta;
+        }
+      }
+      const w = (2 * Math.PI * freq) / sr;
+      const c1 = Math.cos(w), s1 = Math.sin(w);
+      const c2 = Math.cos(2 * w), s2 = Math.sin(2 * w);
+      const nr = b0 + b1 * c1 + b2 * c2;
+      const ni = -(b1 * s1 + b2 * s2);
+      const dr = a0 + a1 * c1 + a2 * c2;
+      const di = -(a1 * s1 + a2 * s2);
+      const magSq = (nr * nr + ni * ni) / Math.max(1e-18, dr * dr + di * di);
+      return 10 * Math.log10(Math.max(1e-8, magSq));
+    }
+
+    function drawEqCurve() {
+      const canvas = document.getElementById("eqCanvas");
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width < 20 || rect.height < 20) return;
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.floor(rect.width * dpr);
+      canvas.height = Math.floor(rect.height * dpr);
+      const ctx = canvas.getContext("2d");
+      ctx.scale(dpr, dpr);
+      const W = rect.width;
+      const H = rect.height;
+
+      ctx.fillStyle = "#070709";
+      ctx.fillRect(0, 0, W, H);
+
+      const minF = 20, maxF = 20000;
+      const xOf = (f) => ((Math.log10(f) - Math.log10(minF)) / (Math.log10(maxF) - Math.log10(minF))) * W;
+      const yOf = (db) => H / 2 - (Math.max(-16, Math.min(16, db)) / 16) * (H * 0.44);
+
+      // Subtle vertical log grid + dB guides
+      ctx.strokeStyle = "rgba(255,255,255,0.08)";
+      ctx.fillStyle = "rgba(195,195,208,0.82)";
+      ctx.font = "10px system-ui, sans-serif";
+      for (const [f, lbl] of [[60, "60"], [120, "120"], [500, "500"], [1200, "1.2k"], [4800, "4.8k"], [12000, "12k"]]) {
+        const x = xOf(f);
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, H);
+        ctx.stroke();
+        ctx.fillText(lbl, x + 3, H - 5);
+      }
+
+      // +6 / 0 / -6 dB reference lines
+      for (const dbLine of [6, -6]) {
+        const y = yOf(dbLine);
+        ctx.strokeStyle = "rgba(255,255,255,0.06)";
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(W, y);
+        ctx.stroke();
+        ctx.fillText((dbLine > 0 ? "+" : "") + dbLine, 4, y - 3);
+      }
+      ctx.strokeStyle = "rgba(255,255,255,0.18)";
+      ctx.beginPath();
+      ctx.moveTo(0, H / 2);
+      ctx.lineTo(W, H / 2);
+      ctx.stroke();
+      ctx.fillText("0dB", 4, H / 2 - 3);
+
+      const eq = getEqValues();
+      const N = 160;
+      const pts = [];
+      for (let i = 0; i <= N; i++) {
+        const frac = i / N;
+        const f = minF * Math.pow(maxF / minF, frac);
+        let db = 0;
+        if (eq.hp > 0) db += biquadMagDb("highpass", eq.hp, 0, 0.707, f);
+        if (Math.abs(eq.low) > 0.01) db += biquadMagDb("lowshelf", 120, eq.low, 0.707, f);
+        if (Math.abs(eq.mid) > 0.01) db += biquadMagDb("peaking", 1200, eq.mid, 1.0, f);
+        if (Math.abs(eq.high) > 0.01) db += biquadMagDb("highshelf", 4800, eq.high, 0.707, f);
+        if (eq.lp > 0) db += biquadMagDb("lowpass", eq.lp, 0, 0.707, f);
+        pts.push([frac * W, yOf(db)]);
+      }
+
+      // Fill area under curve relative to 0 dB
+      ctx.beginPath();
+      ctx.moveTo(0, H / 2);
+      for (const [x, y] of pts) ctx.lineTo(x, y);
+      ctx.lineTo(W, H / 2);
+      ctx.closePath();
+      ctx.fillStyle = eqBypass ? "rgba(161,161,170,0.08)" : "rgba(129,140,248,0.18)";
+      ctx.fill();
+
+      // Stroke EQ curve
+      ctx.beginPath();
+      pts.forEach(([x, y], idx) => (idx === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+      ctx.strokeStyle = eqBypass ? "#71717a" : "#818cf8";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Control handle dots at 120Hz, 1.2kHz, 4.8kHz
+      const dots = [[120, eq.low], [1200, eq.mid], [4800, eq.high]];
+      for (const [f, db] of dots) {
+        ctx.beginPath();
+        ctx.arc(xOf(f), yOf(db), 4, 0, Math.PI * 2);
+        ctx.fillStyle = eqBypass ? "#71717a" : "#f4f4f5";
+        ctx.fill();
+      }
+    }
+
+    function setDeckTab(tab) {
+      activeDeckTab = tab;
+      document.getElementById("deckTabTrim").classList.toggle("active", tab === "trim");
+      document.getElementById("deckTabEq").classList.toggle("active", tab === "eq");
+      document.getElementById("deckTabAdv").classList.toggle("active", tab === "adv");
+      document.getElementById("deckTrim").classList.toggle("active", tab === "trim");
+      document.getElementById("deckEq").classList.toggle("active", tab === "eq");
+      document.getElementById("deckAdv").classList.toggle("active", tab === "adv");
+      if (tab === "eq") requestAnimationFrame(drawEqCurve);
+    }
+
+    function toggleAdvancedComposer() {
+      const el = document.getElementById("advComposer");
+      const open = el.classList.toggle("open");
+      document.getElementById("advToggleBtn").textContent = open ? "세부 설정 ▴" : "세부 설정 ▾";
+    }
+
+    function updateAutoModeBadge() {
+      const provVal = document.getElementById("providerSelect").value;
+      const durVal = document.getElementById("durationInput").value.trim();
+      const preVal = document.getElementById("presetSelect").value;
+      const isAuto = (genMode === "auto" && !provVal && !durVal && !preVal);
+      const badge = document.getElementById("autoModeBadge");
+      const hint = document.getElementById("autoModeHint");
+      const resetBtn = document.getElementById("resetAutoBtn");
+      if (isAuto) {
+        badge.textContent = "✨ AI 자동 판단";
+        hint.textContent = "프롬프트를 읽고 SFX·BGM·최적 모델과 길이를 알아서 선택합니다";
+        resetBtn.style.display = "none";
+      } else {
+        const modeTxt = genMode === "auto" ? "자동" : genMode.toUpperCase();
+        badge.textContent = `수동 설정 (${modeTxt})`;
+        hint.textContent = "세부 설정에서 지정한 옵션이 우선 적용됩니다";
+        resetBtn.style.display = "inline-flex";
+      }
+    }
+
+    function resetComposerToAuto() {
+      document.getElementById("durationInput").value = "";
+      document.getElementById("setSlugInput").value = "";
+      document.getElementById("presetSelect").value = "";
+      document.getElementById("oversampleSelect").value = "";
+      document.getElementById("bgmBpmInput").value = "";
+      setGenMode("auto");
+      document.getElementById("providerSelect").value = "";
+      updateAutoModeBadge();
+    }
+
+    function onTrimSlider(which, val) {
+      const ms = Math.round(parseFloat(val));
+      const startEl = document.getElementById("trimStartMs");
+      const endEl = document.getElementById("trimEndMs");
+      if (which === "start") {
+        const clamped = Math.min(ms, Math.max(0, parseInt(endEl.value, 10) - 20));
+        startEl.value = clamped;
+        document.getElementById("trimStartRange").value = clamped;
+      } else {
+        const clamped = Math.max(ms, parseInt(startEl.value, 10) + 20);
+        endEl.value = clamped;
+        document.getElementById("trimEndRange").value = clamped;
+      }
+      syncTrimLabels();
+      drawWave();
+      updateEditSummary();
+    }
+
+    function onTrimNumber(which, val) {
+      const ms = Math.max(0, Math.round(parseFloat(val || "0")));
+      if (which === "start") {
+        document.getElementById("trimStartRange").value = ms;
+      } else {
+        document.getElementById("trimEndRange").value = ms;
+      }
+      syncTrimLabels();
+      drawWave();
+      updateEditSummary();
+    }
+
+    function syncTrimLabels() {
+      const s = parseInt(document.getElementById("trimStartMs").value || "0", 10);
+      const e = parseInt(document.getElementById("trimEndMs").value || "0", 10);
+      document.getElementById("trimStartLabel").textContent = `${s} ms`;
+      document.getElementById("trimEndLabel").textContent = `${e} ms`;
+      document.getElementById("selectedDurInfo").textContent = fmtDur(Math.max(0, e - s));
+    }
+
+    function onFadeOrGainChange() {
+      document.getElementById("fadeInLabel").textContent = `${document.getElementById("fadeInMs").value} ms`;
+      document.getElementById("fadeOutLabel").textContent = `${document.getElementById("fadeOutMs").value} ms`;
+      document.getElementById("gainDbLabel").textContent = fmtDb(document.getElementById("gainDb").value);
+      syncLiveAudioChain();
+      updateEditSummary();
+    }
+
+    function resetEdits() {
+      const dur = waveData ? Math.round(waveData.duration_ms) : 1000;
+      document.getElementById("trimStartMs").value = 0;
+      document.getElementById("trimEndMs").value = dur;
+      document.getElementById("trimStartRange").max = dur;
+      document.getElementById("trimEndRange").max = dur;
+      document.getElementById("trimStartRange").value = 0;
+      document.getElementById("trimEndRange").value = dur;
+      document.getElementById("fadeInMs").value = 0;
+      document.getElementById("fadeOutMs").value = 20;
+      document.getElementById("gainDb").value = 0;
+      document.getElementById("procRoomMix").value = 0;
+      document.getElementById("procLoopMs").value = 0;
+      document.getElementById("procLufs").value = "";
+      applyEqPreset("flat");
+      syncTrimLabels();
+      onFadeOrGainChange();
+      drawWave();
+    }
+
+    function updateEditSummary() {
+      const parts = [];
+      const dur = waveData ? Math.round(waveData.duration_ms) : 0;
+      const s = parseInt(document.getElementById("trimStartMs").value || "0", 10);
+      const e = parseInt(document.getElementById("trimEndMs").value || dur, 10);
+      if (dur > 0 && (s > 0 || Math.abs(e - dur) > 2)) {
+        parts.push(`길이 ${s}–${e}ms`);
+      }
+      const eq = getEqValues();
+      if (Math.abs(eq.gainDb) > 0.05) parts.push(`게인 ${fmtDb(eq.gainDb)}`);
+      if (Math.abs(eq.low) > 0.05 || Math.abs(eq.mid) > 0.05 || Math.abs(eq.high) > 0.05) {
+        parts.push(`EQ (${eq.low > 0 ? "+" : ""}${eq.low} / ${eq.mid > 0 ? "+" : ""}${eq.mid} / ${eq.high > 0 ? "+" : ""}${eq.high} dB)`);
+      }
+      if (eq.hp > 0) parts.push(`HP ${Math.round(eq.hp)}Hz`);
+      if (eq.lp > 0) parts.push(`LP ${(eq.lp / 1000).toFixed(1)}kHz`);
+      const room = parseFloat(document.getElementById("procRoomMix").value || "0");
+      if (room > 0) parts.push(`리버브 ${room}%`);
+      const loopMs = parseFloat(document.getElementById("procLoopMs").value || "0");
+      if (loopMs > 0) parts.push(`루프 ${loopMs}ms`);
+      const lufs = document.getElementById("procLufs").value;
+      if (lufs) parts.push(`${lufs} LUFS`);
+
+      const el = document.getElementById("editSummary");
+      el.textContent = parts.length > 0
+        ? `적용 예정: ${parts.join(" · ")}`
+        : "파형 길이 또는 EQ를 조정한 뒤 새 버전으로 저장하세요.";
+    }
+
+    async function api(url, opts = {}) {
+      const resp = await fetch(url, opts);
+      const text = await resp.text();
+      let parsed = null;
+      try { parsed = JSON.parse(text); } catch { parsed = text; }
+      if (!resp.ok) {
+        throw new Error((parsed && parsed.detail) ? parsed.detail : text || resp.statusText);
+      }
+      return parsed;
+    }
+
+    async function refreshState(selectVersionId = null) {
+      try {
+        appState = await api("/api/state");
+        renderHeader();
+        renderSelects();
+        renderTree();
+
+        if (slotA && !versionMap[slotA]) {
+          slotA = null;
+          document.getElementById("slotABtn").textContent = "A";
+          document.getElementById("slotABtn").classList.remove("active");
+        }
+        if (slotB && !versionMap[slotB]) {
+          slotB = null;
+          document.getElementById("slotBBtn").textContent = "B";
+          document.getElementById("slotBBtn").classList.remove("active");
+        }
+
+        const targetId = selectVersionId || currentVersionId;
+        if (targetId && versionMap[targetId]) {
+          await selectVersion(targetId);
+        } else {
+          const allIds = Object.keys(versionMap);
+          if (allIds.length > 0) {
+            await selectVersion(allIds[allIds.length - 1]);
+          } else {
+            stopAudio();
+            currentVersionId = null;
+            waveData = null;
+            document.getElementById("editorStage").style.display = "none";
+            document.getElementById("emptyStage").style.display = "flex";
+          }
+        }
+      } catch (err) {
+        showToast("상태 로드 실패: " + err.message, true);
+      }
+    }
+
+    function renderHeader() {
+      const bible = appState.audio_bible;
+      document.getElementById("projectTitle").textContent = bible.project_name || "Project";
+
+      const dot = document.getElementById("workerDot");
+      const lbl = document.getElementById("workerLabel");
+      if (appState.worker_connected) {
+        dot.className = "status-dot on";
+        lbl.textContent = "AI Worker 연결됨";
+      } else {
+        dot.className = "status-dot";
+        lbl.textContent = "Worker 오프라인";
+      }
+
+      const prefs = appState.preferences || {};
+      const activeCount = (prefs.learned_rules || []).filter(r => r.enabled).length;
+      document.getElementById("prefsBtn").textContent = `취향 학습 (${activeCount})`;
+      renderFeedbackChips();
+    }
+
+    function renderFeedbackChips() {
+      const box = document.getElementById("feedbackChips");
+      if (!box || !appState || !appState.feedback_tags) return;
+      box.innerHTML = "";
+      for (const tag of appState.feedback_tags) {
+        const chip = document.createElement("span");
+        const isPos = tag.polarity === "positive";
+        chip.className = `fb-chip ${isPos ? "pos" : "neg"}${selectedFeedbackTags.has(tag.tag_id) ? " selected" : ""}`;
+        chip.textContent = (isPos ? "+ " : "− ") + tag.label_ko;
+        chip.title = tag.label_en;
+        chip.onclick = () => {
+          if (selectedFeedbackTags.has(tag.tag_id)) selectedFeedbackTags.delete(tag.tag_id);
+          else selectedFeedbackTags.add(tag.tag_id);
+          renderFeedbackChips();
+        };
+        box.appendChild(chip);
+      }
+    }
+
+    function renderSelects() {
+      const presetSel = document.getElementById("presetSelect");
+      const procSel = document.getElementById("procPreset");
+      const provSel = document.getElementById("providerSelect");
+      if (presetSel.options.length === 0) {
+        presetSel.add(new Option("자동 선택", ""));
+        for (const [k, p] of Object.entries(appState.presets)) {
+          presetSel.add(new Option(`${k} (${p.channels}ch ${p.sample_rate / 1000}kHz)`, k));
+          procSel.add(new Option(k, k));
+        }
+        presetSel.value = "";
+        procSel.value = appState.audio_bible.default_preset;
+      }
+      if (provSel.options.length === 0) populateProviderSelect();
+    }
+
+    function shortProviderLabel(p) {
+      const map = {
+        stable_audio_open_small: "Stable Audio Open Small (AI SFX)",
+        ace_step_1_5: "ACE-Step 1.5 (AI BGM)",
+      };
+      return map[p.key] || p.label;
+    }
+
+    function populateProviderSelect() {
+      const provSel = document.getElementById("providerSelect");
+      provSel.innerHTML = "";
+      provSel.add(new Option("자동 선택 (프롬프트 기반)", ""));
+      let list = [];
+      if (genMode === "bgm") {
+        list = appState.bgm_providers || [];
+      } else if (genMode === "sfx") {
+        list = appState.sfx_providers || [];
+      } else {
+        list = [...(appState.sfx_providers || []), ...(appState.bgm_providers || [])];
+      }
+      for (const p of list) {
+        provSel.add(new Option(shortProviderLabel(p), p.key));
+      }
+      provSel.value = "";
+    }
+
+    function setGenMode(mode) {
+      genMode = mode;
+      cancelQuote();
+      document.getElementById("tabAuto").classList.toggle("active", mode === "auto");
+      document.getElementById("tabSfx").classList.toggle("active", mode === "sfx");
+      document.getElementById("tabBgm").classList.toggle("active", mode === "bgm");
+      document.getElementById("bgmBpmWrap").style.display = mode === "bgm" ? "block" : "none";
+      document.getElementById("bgmLoopWrap").style.display = mode === "bgm" ? "block" : "none";
+      document.getElementById("sfxRankRow").style.display = mode === "bgm" ? "none" : "block";
+
+      const promptEl = document.getElementById("promptInput");
+      if (mode === "bgm") {
+        promptEl.placeholder = "원하는 BGM을 설명하세요... (예: 긴장감 있는 보스전 오케스트라 BGM / 평화로운 판타지 마을 테마)";
+      } else if (mode === "sfx") {
+        promptEl.placeholder = "원하는 효과음을 설명하세요... (예: 묵직한 철검 패링 소리 / 깔끔한 버튼 클릭음 / 귀여운 슬라임 타격음)";
+      } else {
+        promptEl.placeholder = "원하는 사운드를 자유롭게 입력하세요... (예: 묵직한 철검 패링 소리 / 긴장감 있는 보스전 오케스트라 BGM / 깔끔한 버튼 클릭음)";
+      }
+      if (appState) populateProviderSelect();
+      updateAutoModeBadge();
+    }
+
+    function toggleSetCollapse(setSlug) {
+      if (collapsedSets.has(setSlug)) collapsedSets.delete(setSlug);
+      else collapsedSets.add(setSlug);
+      saveCollapsedSets();
+      renderTree();
+    }
+
+    function toggleAllSets() {
+      const sets = (appState && appState.tree && appState.tree.sets) || [];
+      const slugs = sets.map(s => s.slug);
+      if (slugs.length === 0) return;
+      const allCollapsed = slugs.every(slug => collapsedSets.has(slug));
+      if (allCollapsed) collapsedSets.clear();
+      else slugs.forEach(slug => collapsedSets.add(slug));
+      saveCollapsedSets();
+      renderTree();
+    }
+
+    async function deleteVersion(versionId) {
+      if (!versionId) return;
+      if (!confirm(`'${versionId}' 버전을 삭제할까요?\n(이미 게임 폴더로 내보낸 파일은 유지됩니다.)`)) return;
+      try {
+        if (currentVersionId === versionId) stopAudio();
+        delete bufferCache[versionId];
+        await api(`/api/versions/${encodeURIComponent(versionId)}`, { method: "DELETE" });
+        if (currentVersionId === versionId) currentVersionId = null;
+        showToast(`삭제 완료: ${versionId}`);
+        await refreshState();
+      } catch (err) {
+        showToast("삭제 실패: " + err.message, true);
+      }
+    }
+
+    async function deleteSet(setSlug, count) {
+      if (!setSlug) return;
+      if (!confirm(`'${setSlug}' 그룹의 샘플 ${count}개를 모두 삭제할까요?\n(이미 게임 폴더로 내보낸 파일은 유지됩니다.)`)) return;
+      try {
+        const res = await api(`/api/sets/${encodeURIComponent(setSlug)}`, { method: "DELETE" });
+        for (const vid of (res.deleted_version_ids || [])) {
+          if (currentVersionId === vid) {
+            stopAudio();
+            currentVersionId = null;
+          }
+          delete bufferCache[vid];
+        }
+        collapsedSets.delete(setSlug);
+        saveCollapsedSets();
+        showToast(`'${setSlug}' 그룹 삭제됨 (${res.deleted_count}개)`);
+        await refreshState();
+      } catch (err) {
+        showToast("그룹 삭제 실패: " + err.message, true);
+      }
+    }
+
+    function renderTree() {
+      versionMap = {};
+      assetByVersion = {};
+      setByVersion = {};
+      const container = document.getElementById("treeContainer");
+      const query = (document.getElementById("libSearch").value || "").trim().toLowerCase();
+      const sets = (appState && appState.tree && appState.tree.sets) || [];
+
+      let totalVers = 0;
+      const visibleSlugs = [];
+      const frag = document.createDocumentFragment();
+      for (const s of sets) {
+        const isCollapsed = !query && collapsedSets.has(s.slug);
+        const group = document.createElement("div");
+        group.className = "set-group" + (isCollapsed ? " collapsed" : "");
+
+        const itemsWrap = document.createElement("div");
+        itemsWrap.className = "set-items";
+        let groupCount = 0;
+
+        for (const a of s.assets) {
+          for (const v of a.versions) {
+            versionMap[v.id] = v;
+            assetByVersion[v.id] = a;
+            setByVersion[v.id] = s.slug;
+            totalVers++;
+
+            const hay = `${s.slug} ${a.slug} ${v.id}`.toLowerCase();
+            if (query && !hay.includes(query)) continue;
+            groupCount++;
+
+            const row = document.createElement("div");
+            row.className = "ver-row" + (v.id === currentVersionId ? " active" : "");
+            row.onclick = () => selectVersion(v.id);
+
+            const expBadge = (v.exports && v.exports.length > 0) ? " · 배포됨" : "";
+            const qaWarn = v.qa && v.qa.verdict !== "pass" ? " · QA확인" : "";
+
+            const dot = document.createElement("span");
+            dot.className = `ver-dot ${v.review_status}`;
+
+            const main = document.createElement("div");
+            main.className = "ver-main";
+            const nameEl = document.createElement("div");
+            nameEl.className = "ver-name";
+            nameEl.textContent = v.id;
+            const subEl = document.createElement("div");
+            subEl.className = "ver-sub";
+            subEl.textContent = `${a.role}${expBadge}${qaWarn}`;
+            main.append(nameEl, subEl);
+
+            const durEl = document.createElement("span");
+            durEl.className = "ver-dur num";
+            durEl.textContent = fmtDur(v.duration_ms);
+
+            const delBtn = document.createElement("button");
+            delBtn.type = "button";
+            delBtn.className = "del-icon-btn";
+            delBtn.textContent = "×";
+            delBtn.title = `${v.id} 삭제`;
+            delBtn.setAttribute("aria-label", `${v.id} 삭제`);
+            delBtn.onclick = (e) => {
+              e.stopPropagation();
+              deleteVersion(v.id);
+            };
+
+            row.append(dot, main, durEl, delBtn);
+            itemsWrap.appendChild(row);
+          }
+        }
+        if (groupCount > 0) {
+          visibleSlugs.push(s.slug);
+          const hdr = document.createElement("div");
+          hdr.className = "set-header";
+          hdr.onclick = () => toggleSetCollapse(s.slug);
+
+          const left = document.createElement("div");
+          left.className = "set-header-left";
+          const chev = document.createElement("span");
+          chev.className = "set-chevron";
+          chev.textContent = "▾";
+          const titleEl = document.createElement("span");
+          titleEl.className = "set-title";
+          titleEl.textContent = s.slug;
+          titleEl.title = `${s.slug} (${groupCount}개) — 클릭해서 접기/펼치기`;
+          left.append(chev, titleEl);
+
+          const meta = document.createElement("div");
+          meta.className = "set-meta";
+          const cntEl = document.createElement("span");
+          cntEl.className = "set-count num";
+          cntEl.textContent = String(groupCount);
+
+          const setDelBtn = document.createElement("button");
+          setDelBtn.type = "button";
+          setDelBtn.className = "del-icon-btn";
+          setDelBtn.textContent = "×";
+          setDelBtn.title = `'${s.slug}' 그룹 전체 삭제`;
+          setDelBtn.setAttribute("aria-label", `${s.slug} 그룹 삭제`);
+          const capturedCount = groupCount;
+          setDelBtn.onclick = (e) => {
+            e.stopPropagation();
+            deleteSet(s.slug, capturedCount);
+          };
+          meta.append(cntEl, setDelBtn);
+
+          hdr.append(left, meta);
+          group.append(hdr, itemsWrap);
+          frag.appendChild(group);
+        }
+      }
+
+      document.getElementById("libCount").textContent = String(totalVers);
+      const toggleBtn = document.getElementById("toggleAllSetsBtn");
+      if (toggleBtn) {
+        if (visibleSlugs.length === 0) {
+          toggleBtn.style.display = "none";
+        } else {
+          toggleBtn.style.display = "inline-flex";
+          const allCollapsed = visibleSlugs.every(slug => collapsedSets.has(slug));
+          toggleBtn.textContent = allCollapsed ? "모두 펼치기" : "모두 접기";
+        }
+      }
+      container.innerHTML = "";
+      if (frag.childNodes.length === 0) {
+        container.innerHTML = `<div style="padding:24px 10px; color:var(--text-3); text-align:center; font-size:12px;">${
+          totalVers === 0 ? "아직 생성된 사운드가 없습니다." : "검색 결과가 없습니다."
+        }</div>`;
+      } else {
+        container.appendChild(frag);
+      }
+    }
+
+    async function selectVersion(versionId) {
+      stopAudio();
+      currentVersionId = versionId;
+      renderTree();
+      const v = versionMap[versionId];
+      const a = assetByVersion[versionId];
+      if (!v) return;
+
+      document.getElementById("emptyStage").style.display = "none";
+      document.getElementById("editorStage").style.display = "flex";
+      document.getElementById("curVerId").textContent = v.id;
+      document.getElementById("curParent").textContent =
+        v.parent_version_id ? `← ${v.parent_version_id}` : "원본";
+      document.getElementById("curSpecPill").textContent =
+        `${v.sample_rate / 1000}kHz · ${v.channels === 1 ? "Mono" : "Stereo"} · ${fmtDur(v.duration_ms)} · ${v.license_id}`;
+
+      const rb = document.getElementById("curReviewBadge");
+      const statusMap = {
+        approved: ["승인됨", "tag-pill ok"],
+        rejected: ["반려됨", "tag-pill bad"],
+        unreviewed: ["검토 전", "tag-pill"],
+      };
+      const [sTxt, sCls] = statusMap[v.review_status] || ["검토 전", "tag-pill"];
+      rb.textContent = sTxt;
+      rb.className = sCls;
+
+      document.getElementById("reviewNote").value = v.review_note || "";
+      selectedFeedbackTags.clear();
+      renderFeedbackChips();
+      updateAnchorPinButton(v.id);
+      document.getElementById("exportPath").value = a ? a.default_rel_path : "";
+      document.getElementById("exportBtn").disabled = (v.review_status !== "approved");
+      if (v.preset_id) document.getElementById("procPreset").value = v.preset_id;
+      const isLoopRole = a && (a.role === "bgm" || a.role === "ambience");
+      const seamBtn = document.getElementById("loopSeamBtn");
+      if (seamBtn) seamBtn.style.display = isLoopRole ? "inline-flex" : "none";
+
+      const qa = v.qa;
+      const qb = document.getElementById("qaBadge");
+      if (qa) {
+        const qaMap = {
+          pass: ["QA 통과", "tag-pill ok"],
+          needs_review: ["QA 확인", "tag-pill warn"],
+          blocked: ["QA 차단", "tag-pill bad"],
+        };
+        const [qTxt, qCls] = qaMap[qa.verdict] || [qa.verdict, "tag-pill"];
+        qb.textContent = qTxt;
+        qb.className = qCls;
+
+        const peakTxt = qa.true_peak_dbtp != null ? `${qa.true_peak_dbtp} dBTP` : (qa.peak_dbfs != null ? `${qa.peak_dbfs} dBFS` : "-");
+        const lufsTxt = qa.lufs_i != null ? `${qa.lufs_i} LUFS` : "-";
+        const silTxt = qa.leading_silence_ms != null ? `앞 무음 ${qa.leading_silence_ms}ms` : "";
+        document.getElementById("qaQuickSummary").textContent =
+          `Peak ${peakTxt} · ${lufsTxt}${silTxt ? " · " + silTxt : ""}`;
+
+        const bands = qa.band_energy_db || {};
+        const bandStr = Object.keys(bands).length > 0
+          ? Object.entries(bands).map(([k, val]) => `${k} <strong>${val}dB</strong>`).join(" · ")
+          : "-";
+        document.getElementById("qaMetrics").innerHTML = `
+          <div>샘플 피크 <strong>${qa.peak_dbfs ?? "-"} dBFS</strong> · True Peak <strong>${qa.true_peak_dbtp ?? "-"} dBTP</strong> · 음량 <strong>${qa.lufs_i ?? "-"} LUFS</strong></div>
+          <div>Crest <strong>${qa.crest_factor_db ?? "-"} dB</strong> · 앞 무음 <strong>${qa.leading_silence_ms ?? "-"} ms</strong> · 루프 단차 <strong>${qa.loop_seam_diff_db ?? "-"} dB</strong></div>
+          <div>6밴드 밸런스: ${bandStr}</div>
+        `;
+        document.getElementById("specWrap").style.display = "none";
+        document.getElementById("qaWarnings").innerHTML =
+          (qa.warnings || []).map(w => `<li>${w}</li>`).join("");
+
+        const silBtn = document.getElementById("applySilenceBtn");
+        if (qa.leading_silence_candidate_ms) {
+          silBtn.style.display = "inline-flex";
+          silBtn.textContent = `✂ 앞 무음 자르기 (${qa.leading_silence_candidate_ms}ms)`;
+        } else {
+          silBtn.style.display = "none";
+        }
+      }
+
+      const expInfo = document.getElementById("exportInfo");
+      if (v.exports && v.exports.length > 0) {
+        expInfo.textContent = `배포 완료: ${v.exports[0].target_rel_path}`;
+      } else {
+        expInfo.textContent = v.review_status === "approved"
+          ? "승인됨 — 바로 게임 폴더로 내보낼 수 있습니다."
+          : "먼저 버전을 승인해야 내보낼 수 있습니다.";
+      }
+
+      waveData = await api(`/api/versions/${encodeURIComponent(versionId)}/waveform?buckets=420`);
+      const durMs = Math.max(20, Math.round(waveData.duration_ms));
+      document.getElementById("trimStartRange").max = durMs;
+      document.getElementById("trimEndRange").max = durMs;
+      document.getElementById("trimStartRange").value = 0;
+      document.getElementById("trimEndRange").value = durMs;
+      document.getElementById("trimStartMs").value = 0;
+      document.getElementById("trimEndMs").value = durMs;
+      syncTrimLabels();
+      updateEditSummary();
+      if (!slotA) assignSlot("A", false);
+      drawWave();
+      if (activeDeckTab === "eq") drawEqCurve();
+    }
+
+    async function loadAudioBuffer(versionId) {
+      if (bufferCache[versionId]) return bufferCache[versionId];
+      await ensureAudioCtx();
+      const resp = await fetch(`/api/versions/${encodeURIComponent(versionId)}/audio`);
+      if (!resp.ok) throw new Error(`오디오 로드 실패 (${resp.status})`);
+      const arr = await resp.arrayBuffer();
+      const buf = await audioCtx.decodeAudioData(arr.slice(0));
+      bufferCache[versionId] = buf;
+      return buf;
+    }
+
+    function updatePlayBtn(playing) {
+      const btn = document.getElementById("playToggleBtn");
+      btn.textContent = playing ? "■ 정지 (Space)" : "▶ 재생 (Space)";
+    }
+
+    function stopAudio() {
+      if (playAnimId) { cancelAnimationFrame(playAnimId); playAnimId = null; }
+      playheadMs = null;
+      if (activeSource) {
+        try {
+          activeSource.onended = null;
+          activeSource.stop();
+          activeSource.disconnect();
+        } catch {}
+        activeSource = null;
+      }
+      updatePlayBtn(false);
+      if (waveData) drawWave();
+    }
+
+    function togglePlay() {
+      if (activeSource) stopAudio();
+      else playSelection();
+    }
+
+    async function playRange(versionId, startSec, endSec, loopFlag = false) {
+      if (!versionId) return;
+      try {
+        stopAudio();
+        await ensureAudioCtx();
+        syncLiveAudioChain();
+        const buf = await loadAudioBuffer(versionId);
+        const src = audioCtx.createBufferSource();
+        src.buffer = buf;
+        src.loop = loopFlag;
+        // Feed both dry (bypass) and wet (live EQ + gain) branches cleanly
+        src.connect(dryGain);
+        src.connect(hpNode);
+
+        const s = Math.max(0, Math.min(startSec, Math.max(0, buf.duration - 0.02)));
+        const e = Math.max(s + 0.02, Math.min(endSec, buf.duration));
+        const span = Math.max(0.02, e - s);
+        const startedAt = audioCtx.currentTime;
+
+        src.onended = () => { if (activeSource === src) stopAudio(); };
+        if (loopFlag) {
+          src.loopStart = s;
+          src.loopEnd = e;
+          src.start(0, s);
+        } else {
+          src.start(0, s, span);
+        }
+        activeSource = src;
+        updatePlayBtn(true);
+
+        const tick = () => {
+          if (activeSource !== src) return;
+          const elapsed = Math.max(0, audioCtx.currentTime - startedAt);
+          if (loopFlag) {
+            playheadMs = (s + (elapsed % span)) * 1000;
+            drawWave();
+            playAnimId = requestAnimationFrame(tick);
+          } else if (elapsed <= span) {
+            playheadMs = (s + elapsed) * 1000;
+            drawWave();
+            playAnimId = requestAnimationFrame(tick);
+          } else {
+            stopAudio();
+          }
+        };
+        playAnimId = requestAnimationFrame(tick);
+      } catch (err) {
+        showToast("재생 오류: " + err.message, true);
+      }
+    }
+
+    async function playSelection() {
+      if (!currentVersionId || !waveData) return;
+      const s = parseFloat(document.getElementById("trimStartMs").value || "0") / 1000;
+      const e = parseFloat(document.getElementById("trimEndMs").value || waveData.duration_ms) / 1000;
+      await playRange(currentVersionId, s, e, isLooping);
+    }
+
+    async function playEndBoundary() {
+      if (!currentVersionId || !waveData) return;
+      const e = parseFloat(document.getElementById("trimEndMs").value || waveData.duration_ms) / 1000;
+      await playRange(currentVersionId, Math.max(0, e - 0.4), e, false);
+    }
+
+    async function playLoopSeamJump() {
+      if (!currentVersionId || !waveData) return;
+      try {
+        stopAudio();
+        await ensureAudioCtx();
+        syncLiveAudioChain();
+        const buf = await loadAudioBuffer(currentVersionId);
+        const s = Math.max(0, parseFloat(document.getElementById("trimStartMs").value || "0") / 1000);
+        const e = Math.min(buf.duration, parseFloat(document.getElementById("trimEndMs").value || waveData.duration_ms) / 1000);
+        const span = e - s;
+        if (span < 0.3) { showToast("루프 이음새 확인에는 0.3초 이상 필요합니다.", true); return; }
+
+        const halfSec = Math.min(1.5, span / 2);
+        const sr = buf.sampleRate;
+        const halfFrames = Math.floor(halfSec * sr);
+        const startFrame = Math.floor(s * sr);
+        const endFrame = Math.min(buf.length, Math.floor(e * sr));
+        const tailStart = Math.max(startFrame, endFrame - halfFrames);
+        const actualTail = endFrame - tailStart;
+        const actualHead = Math.min(halfFrames, endFrame - startFrame);
+
+        const seamBuf = audioCtx.createBuffer(buf.numberOfChannels, actualTail + actualHead, sr);
+        for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+          const srcData = buf.getChannelData(ch);
+          const dstData = seamBuf.getChannelData(ch);
+          dstData.set(srcData.subarray(tailStart, endFrame), 0);
+          dstData.set(srcData.subarray(startFrame, startFrame + actualHead), actualTail);
+        }
+
+        const src = audioCtx.createBufferSource();
+        src.buffer = seamBuf;
+        src.loop = true;
+        src.connect(dryGain);
+        src.connect(hpNode);
+        src.start(0);
+        activeSource = src;
+        updatePlayBtn(true);
+        showToast(`루프 이음새 점프 재생 중 (끝 ${halfSec.toFixed(1)}s → 처음 ${halfSec.toFixed(1)}s)`);
+      } catch (err) {
+        showToast("루프 이음새 재생 오류: " + err.message, true);
+      }
+    }
+
+    function toggleLoop() {
+      isLooping = !isLooping;
+      const btn = document.getElementById("loopBtn");
+      btn.textContent = isLooping ? "🔁 루프 ON" : "🔁 루프 OFF";
+      btn.className = isLooping ? "accent sm pill-btn" : "ghost sm pill-btn";
+    }
+
+    function assignSlot(slot, notify = true) {
+      if (!currentVersionId) return;
+      if (slot === "A") {
+        slotA = currentVersionId;
+        const btnA = document.getElementById("slotABtn");
+        btnA.textContent = "A •";
+        btnA.title = `A: ${slotA}`;
+      } else {
+        slotB = currentVersionId;
+        const btnB = document.getElementById("slotBBtn");
+        btnB.textContent = "B •";
+        btnB.title = `B: ${slotB}`;
+      }
+      if (notify) showToast(`슬롯 ${slot}에 ${currentVersionId} 지정됨`);
+    }
+
+    async function switchSlot(slot) {
+      const target = slot === "A" ? slotA : slotB;
+      if (!target) { showToast(`슬롯 ${slot}이 비어 있습니다. →${slot}로 먼저 지정하세요.`, true); return; }
+      activeSlot = slot;
+      document.getElementById("slotABtn").classList.toggle("active", slot === "A");
+      document.getElementById("slotBBtn").classList.toggle("active", slot === "B");
+      await selectVersion(target);
+      await playSelection();
+    }
+
+    function applySilenceCandidate() {
+      const v = versionMap[currentVersionId];
+      if (v && v.qa && v.qa.leading_silence_candidate_ms) {
+        const cand = Math.max(0, Math.floor(v.qa.leading_silence_candidate_ms - 2));
+        onTrimSlider("start", cand);
+        showToast(`앞 무음을 피해 시작점을 ${cand}ms로 맞췄습니다.`);
+      }
+    }
+
+    function drawWave() {
+      const canvas = document.getElementById("waveCanvas");
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width < 20 || rect.height < 20) return;
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.floor(rect.width * dpr);
+      canvas.height = Math.floor(rect.height * dpr);
+      const ctx = canvas.getContext("2d");
+      ctx.scale(dpr, dpr);
+      const W = rect.width;
+      const H = rect.height;
+
+      ctx.fillStyle = "#070709";
+      ctx.fillRect(0, 0, W, H);
+      if (!waveData || !waveData.peaks || waveData.peaks.length === 0) return;
+
+      const dur = Math.max(1, waveData.duration_ms);
+      const startMs = parseFloat(document.getElementById("trimStartMs").value || "0");
+      const endMs = parseFloat(document.getElementById("trimEndMs").value || dur);
+      const xStart = (startMs / dur) * W;
+      const xEnd = (endMs / dur) * W;
+
+      // Selected region glow
+      ctx.fillStyle = "rgba(129, 140, 248, 0.08)";
+      ctx.fillRect(xStart, 0, Math.max(0, xEnd - xStart), H);
+
+      // Center hairline
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.06)";
+      ctx.beginPath();
+      ctx.moveTo(0, H / 2);
+      ctx.lineTo(W, H / 2);
+      ctx.stroke();
+
+      // Waveform bars
+      const peaks = waveData.peaks;
+      const barW = W / peaks.length;
+      for (let i = 0; i < peaks.length; i++) {
+        const x = i * barW;
+        const amp = Math.max(1, peaks[i] * (H * 0.42));
+        const inside = x >= xStart && x <= xEnd;
+        ctx.fillStyle = inside ? "#818cf8" : "rgba(113, 113, 122, 0.35)";
+        ctx.fillRect(x, H / 2 - amp, Math.max(1, barW - 0.8), amp * 2);
+      }
+
+      // QA markers
+      const v = versionMap[currentVersionId];
+      if (v && v.qa) {
+        if (v.qa.clipping_runs) {
+          ctx.fillStyle = "rgba(251, 113, 133, 0.45)";
+          for (const run of v.qa.clipping_runs) {
+            ctx.fillRect((run.start_ms / dur) * W - 1.5, 0, 3, H);
+          }
+        }
+        if (v.qa.leading_silence_candidate_ms) {
+          const sx = (v.qa.leading_silence_candidate_ms / dur) * W;
+          ctx.save();
+          ctx.strokeStyle = "#fbbf24";
+          ctx.setLineDash([4, 4]);
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(sx, 0);
+          ctx.lineTo(sx, H);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // Start & End trim handles
+      ctx.fillStyle = "#34d399";
+      ctx.fillRect(xStart - 1, 0, 2.5, H);
+      ctx.fillRect(xStart - 5, 0, 10, 12);
+
+      ctx.fillStyle = "#fb7185";
+      ctx.fillRect(xEnd - 1.5, 0, 2.5, H);
+      ctx.fillRect(xEnd - 5, H - 12, 10, 12);
+
+      // Playhead
+      if (playheadMs !== null) {
+        const px = (playheadMs / dur) * W;
+        ctx.fillStyle = "#38bdf8";
+        ctx.fillRect(px - 1, 0, 2, H);
+      }
+
+      document.getElementById("playheadInfo").textContent =
+        `${Math.round(startMs)} ms — ${Math.round(endMs)} ms`;
+    }
+
+    const canvasEl = document.getElementById("waveCanvas");
+    canvasEl.addEventListener("mousedown", (e) => {
+      if (!waveData) return;
+      const rect = canvasEl.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const dur = Math.max(1, waveData.duration_ms);
+      const xStart = (parseFloat(document.getElementById("trimStartMs").value || "0") / dur) * rect.width;
+      const xEnd = (parseFloat(document.getElementById("trimEndMs").value || dur) / dur) * rect.width;
+      draggingHandle = Math.abs(x - xStart) <= Math.abs(x - xEnd) ? "start" : "end";
+      updateDragHandle(e);
+    });
+    window.addEventListener("mousemove", (e) => { if (draggingHandle) updateDragHandle(e); });
+    window.addEventListener("mouseup", () => { draggingHandle = null; });
+    function updateDragHandle(e) {
+      if (!waveData || !draggingHandle) return;
+      const rect = canvasEl.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      onTrimSlider(draggingHandle, Math.round(ratio * waveData.duration_ms));
+    }
+
+    window.addEventListener("resize", () => { drawWave(); if (activeDeckTab === "eq") drawEqCurve(); });
+    window.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && document.activeElement.id === "promptInput") {
+        e.preventDefault();
+        requestEstimate();
+        return;
+      }
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
+      if (e.code === "Space") { e.preventDefault(); togglePlay(); }
+      else if (e.key === "1") switchSlot("A");
+      else if (e.key === "2") switchSlot("B");
+    });
+
+    async function requestEstimate() {
+      const prompt = document.getElementById("promptInput").value.trim();
+      if (!prompt) { showToast("원하는 사운드를 입력하세요.", true); return; }
+      try {
+        const durRaw = document.getElementById("durationInput").value.trim();
+        const bpmRaw = document.getElementById("bgmBpmInput").value.trim();
+        const osRaw = document.getElementById("oversampleSelect").value;
+        const bodyObj = {
+          prompt,
+          count: parseInt(document.getElementById("countSelect").value, 10),
+          duration_sec: durRaw ? parseFloat(durRaw) : null,
+          modality_override: genMode === "auto" ? null : genMode,
+          provider_override: document.getElementById("providerSelect").value || null,
+          preset_id: document.getElementById("presetSelect").value || null,
+          set_slug: document.getElementById("setSlugInput").value.trim() || null,
+          bpm: bpmRaw ? parseInt(bpmRaw, 10) : null,
+          loop_crossfade_ms: genMode === "bgm" ? parseFloat(document.getElementById("bgmLoopMsInput").value || "1000") : null,
+          oversample_factor: osRaw ? parseInt(osRaw, 10) : null,
+        };
+        currentQuote = await api("/api/smart-estimate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(bodyObj),
+        });
+
+        const ar = currentQuote.auto_routing;
+        const banner = document.getElementById("qAutoBanner");
+        if (ar) {
+          const modLabel = ar.modality === "bgm" ? "BGM" : (ar.modality === "ambience" ? "환경음" : "SFX");
+          const trLabels = {
+            gemini: "Gemini 무료 번역",
+            ollama: "로컬 Ollama 번역",
+            openai: "OpenAI 번역",
+            local_dict: "로컬 사운드 사전",
+            passthrough: "영문 원문",
+          };
+          const trBadge = trLabels[ar.translator_backend] ? ` · ${trLabels[ar.translator_backend]}` : "";
+          document.getElementById("qAutoHeadline").textContent =
+            `✨ 자동 선택: ${modLabel} · ${ar.provider_label_ko} · ${ar.duration_sec}초${trBadge}`;
+          document.getElementById("qAutoReason").textContent = ar.reason_ko || "";
+          banner.style.display = "block";
+        } else {
+          banner.style.display = "none";
+        }
+
+        document.getElementById("qModel").textContent = `${currentQuote.model_id} · ${currentQuote.license_id}`;
+        document.getElementById("qCost").textContent =
+          `$${currentQuote.estimated_max_usd.toFixed(4)} (${currentQuote.candidate_count}개)`;
+        document.getElementById("qPrompt").textContent = currentQuote.compiled_prompt;
+        const negRow = document.getElementById("qNegRow");
+        if (currentQuote.negative_prompt) {
+          document.getElementById("qNegPrompt").textContent = currentQuote.negative_prompt;
+          negRow.style.display = "block";
+        } else {
+          negRow.style.display = "none";
+        }
+        renderQuoteAdaptationTrace(currentQuote.adaptation_trace);
+        document.getElementById("qWarnings").textContent = (currentQuote.warnings || []).join(" / ");
+        document.getElementById("quoteBox").classList.add("visible");
+      } catch (err) {
+        showToast("생성 준비 오류: " + err.message, true);
+      }
+    }
+
+    function cancelQuote() {
+      currentQuote = null;
+      document.getElementById("quoteBox").classList.remove("visible");
+    }
+
+    async function executeQuote() {
+      if (!currentQuote) return;
+      const btn = document.getElementById("confirmGenBtn");
+      btn.disabled = true;
+      btn.textContent = "생성 중...";
+      try {
+        const isBgmJob =
+          (currentQuote.auto_routing && currentQuote.auto_routing.job_kind === "bgm") ||
+          currentQuote.modality === "bgm";
+        const endpoint = isBgmJob ? "/api/bgm/generate" : "/api/sfx/generate";
+        const job = await api(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ quote_id: currentQuote.quote_id }),
+        });
+        cancelQuote();
+        const cands = (job.result && job.result.candidates) || [];
+        const firstOk = cands.find(c => c.status === "succeeded");
+        const firstErr = cands.find(c => c.error);
+        const targetVer = firstOk ? (firstOk.derived_version_id || firstOk.raw_version_id) : null;
+        if (job.result.succeeded_count === 0) {
+          showToast(`생성 실패: ${firstErr ? firstErr.error : "알 수 없는 오류"}`, true);
+        } else {
+          if (job.payload && job.payload.set_slug) {
+            collapsedSets.delete(job.payload.set_slug);
+            saveCollapsedSets();
+          }
+          showToast(`${job.result.succeeded_count}종 생성 완료`);
+        }
+        await refreshState(targetVer);
+      } catch (err) {
+        showToast("생성 실패: " + err.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "지금 생성하기";
+      }
+    }
+
+    function autoFillUploadSlug(inputEl) {
+      const f = inputEl.files && inputEl.files[0];
+      if (!f) return;
+      const base = f.name.replace(/\.[^.]+$/, "").toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_|_$/g, "") || "sample_01";
+      if (!document.getElementById("upSet").value.trim()) document.getElementById("upSet").value = "custom";
+      if (!document.getElementById("upAsset").value.trim()) document.getElementById("upAsset").value = base;
+    }
+
+    async function uploadWav() {
+      const f = document.getElementById("upFile").files[0];
+      if (!f) { showToast("오디오 파일을 선택하세요.", true); return; }
+      const fd = new FormData();
+      fd.append("file", f);
+      fd.append("set_slug", document.getElementById("upSet").value.trim() || "custom");
+      fd.append("asset_slug", document.getElementById("upAsset").value.trim() || "sample_01");
+      fd.append(
+        "preset_id",
+        document.getElementById("presetSelect").value ||
+          (appState ? appState.audio_bible.default_preset : "unity_3d_sfx")
+      );
+      try {
+        const res = await api("/api/ingest", { method: "POST", body: fd });
+        document.getElementById("uploadModal").close();
+        collapsedSets.delete(document.getElementById("upSet").value.trim() || "custom");
+        saveCollapsedSets();
+        showToast(`업로드 완료: ${res.version.id}`);
+        await refreshState(res.version.id);
+      } catch (err) {
+        showToast("업로드 실패: " + err.message, true);
+      }
+    }
+
+    function toggleSpectrogram() {
+      if (!currentVersionId) return;
+      const wrap = document.getElementById("specWrap");
+      if (wrap.style.display === "none") {
+        document.getElementById("specImg").src =
+          `/api/versions/${encodeURIComponent(currentVersionId)}/spectrogram?t=${Date.now()}`;
+        wrap.style.display = "block";
+      } else {
+        wrap.style.display = "none";
+      }
+    }
+
+    async function saveProcessedVersion() {
+      if (!currentVersionId) return;
+      const btn = document.getElementById("saveProcBtn");
+      btn.disabled = true;
+      btn.textContent = "저장 중...";
+      try {
+        const eq = getEqValues();
+        const loopMsVal = parseFloat(document.getElementById("procLoopMs").value || "0");
+        const lufsStr = document.getElementById("procLufs").value;
+        const roomPct = parseFloat(document.getElementById("procRoomMix").value || "0");
+        const fadeInVal = parseFloat(document.getElementById("fadeInMs").value || "0");
+        const fadeOutVal = parseFloat(document.getElementById("fadeOutMs").value || "0");
+        const res = await api(`/api/versions/${encodeURIComponent(currentVersionId)}/process`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            start_ms: parseFloat(document.getElementById("trimStartMs").value),
+            end_ms: parseFloat(document.getElementById("trimEndMs").value),
+            fade_in_ms: fadeInVal > 0 ? fadeInVal : null,
+            fade_out_ms: fadeOutVal > 0 ? fadeOutVal : null,
+            gain_db: eq.gainDb,
+            attenuate_peak_to_preset: document.getElementById("attenuatePeak").checked,
+            loop_crossfade_ms: loopMsVal > 0 ? loopMsVal : null,
+            target_lufs: lufsStr ? parseFloat(lufsStr) : null,
+            use_loudnorm: document.getElementById("useLoudnorm").checked,
+            true_peak_limit_dbtp: document.getElementById("useTruePeakLimit").checked ? -1.0 : null,
+            highpass_hz: eq.hp > 0 ? eq.hp : null,
+            lowpass_hz: eq.lp > 0 ? eq.lp : null,
+            eq_low_db: Math.abs(eq.low) > 0.01 ? eq.low : null,
+            eq_mid_db: Math.abs(eq.mid) > 0.01 ? eq.mid : null,
+            eq_high_db: Math.abs(eq.high) > 0.01 ? eq.high : null,
+            room_mix: roomPct > 0 ? roomPct / 100.0 : null,
+            room_size: roomPct > 0 ? 0.45 : null,
+            preset_id: document.getElementById("procPreset").value,
+          }),
+        });
+        assignSlot("A", false);
+        showToast(`새 버전 저장됨: ${res.version.id} (원본 보존됨)`);
+        // Reset live EQ to flat so the newly saved version isn't double-EQ'd during playback
+        applyEqPreset("flat");
+        document.getElementById("gainDb").value = 0;
+        onFadeOrGainChange();
+        await refreshState(res.version.id);
+        assignSlot("B", false);
+      } catch (err) {
+        showToast("편집 저장 실패: " + err.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "새 버전으로 저장";
+      }
+    }
+
+    function renderQuoteAdaptationTrace(trace) {
+      const box = document.getElementById("qAdaptBox");
+      const chips = document.getElementById("qAdaptChips");
+      const allRules = [
+        ...((trace && trace.local_rules_applied) || []),
+        ...((trace && trace.global_rules_applied) || []),
+      ];
+      if (allRules.length === 0) {
+        box.style.display = "none";
+        chips.innerHTML = "";
+        return;
+      }
+      box.style.display = "block";
+      chips.innerHTML = "";
+      for (const r of allRules) {
+        const span = document.createElement("span");
+        span.className = "adapt-chip";
+        const tag = r.origin === "global_prior" ? "글로벌" : "로컬";
+        const valText = typeof r.value === "string" ? r.value : JSON.stringify(r.value);
+        span.innerHTML = `<span>[${tag}] ${valText}</span>`;
+        const btn = document.createElement("button");
+        btn.textContent = "×";
+        btn.title = "이 학습 규칙 끄기";
+        btn.onclick = async () => {
+          await togglePreferenceRule(r.rule_id, false);
+          await requestEstimate();
+        };
+        span.appendChild(btn);
+        chips.appendChild(span);
+      }
+    }
+
+    async function submitReview(approve) {
+      if (!currentVersionId) return;
+      try {
+        const note = document.getElementById("reviewNote").value;
+        const tags = Array.from(selectedFeedbackTags);
+        const res = await api(`/api/versions/${encodeURIComponent(currentVersionId)}/review`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ approve, note, tags }),
+        });
+        const pairs = (res.learning && res.learning.created_pair_ids) ? res.learning.created_pair_ids.length : 0;
+        const learnNote = pairs > 0 ? ` · 비교쌍 ${pairs}건 학습됨` : "";
+        showToast((approve ? "승인 완료" : "반려 기록됨") + learnNote);
+        await refreshState(currentVersionId);
+      } catch (err) {
+        showToast("검토 기록 실패: " + err.message, true);
+      }
+    }
+
+    async function exportCurrentVersion() {
+      if (!currentVersionId) return;
+      try {
+        const rec = await api(`/api/versions/${encodeURIComponent(currentVersionId)}/export`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            target_rel_path: document.getElementById("exportPath").value.trim() || null,
+            force: document.getElementById("forceExport").checked,
+          }),
+        });
+        showToast(`내보내기 완료: ${rec.target_rel_path}`);
+        await refreshState(currentVersionId);
+      } catch (err) {
+        showToast("내보내기 실패: " + err.message, true);
+      }
+    }
+
+    // Unified Settings Modal
+    async function openSettingsModal(tab = "bible") {
+      const b = appState.audio_bible;
+      document.getElementById("bGenre").value = b.genre || "";
+      document.getElementById("bTone").value = (b.tone_keywords || []).join(", ");
+      document.getElementById("bMaterials").value = (b.materials_and_instruments || []).join(", ");
+      document.getElementById("bAttack").value = b.attack_and_reverb_notes || "";
+      document.getElementById("bForbidden").value = (b.forbidden_elements || []).join(", ");
+      document.getElementById("bOutputDir").value = b.default_output_dir || "Assets/Audio";
+
+      renderGameProfile(appState ? appState.game_profile : null);
+
+      const w = appState.config.worker;
+      document.getElementById("wMode").value = w.mode || "local";
+      document.getElementById("wUrl").value = w.worker_url || "http://127.0.0.1:8100";
+      const bud = appState.budget;
+      document.getElementById("budgetInfoLine").textContent =
+        `일일 잔여 예산: $${bud.remaining_daily_usd.toFixed(2)} / $${bud.daily_limit_usd.toFixed(2)} · ` +
+        (appState.config.commercial_only ? "상업 안전 모드 ON" : "비상업 허용됨");
+
+      switchSettingsTab(tab);
+      document.getElementById("settingsModal").showModal();
+    }
+
+    async function switchSettingsTab(tab) {
+      for (const [k, btnId, paneId] of [
+        ["bible", "setTabBible", "paneBible"],
+        ["profile", "setTabProfile", "paneProfile"],
+        ["worker", "setTabWorker", "paneWorker"],
+        ["compliance", "setTabCompliance", "paneCompliance"],
+      ]) {
+        document.getElementById(btnId).classList.toggle("active", k === tab);
+        document.getElementById(paneId).classList.toggle("active", k === tab);
+      }
+      if (tab === "compliance") {
+        try {
+          const resp = await fetch("/api/compliance?fmt=md");
+          document.getElementById("complianceContent").textContent = await resp.text();
+        } catch (err) {
+          document.getElementById("complianceContent").textContent = "로드 실패: " + err.message;
+        }
+      }
+    }
+
+    async function saveBible() {
+      const splitCsv = (v) => v.split(",").map(x => x.trim()).filter(Boolean);
+      try {
+        await api("/api/bible", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            genre: document.getElementById("bGenre").value,
+            tone_keywords: splitCsv(document.getElementById("bTone").value),
+            materials_and_instruments: splitCsv(document.getElementById("bMaterials").value),
+            attack_and_reverb_notes: document.getElementById("bAttack").value,
+            forbidden_elements: splitCsv(document.getElementById("bForbidden").value),
+            default_output_dir: document.getElementById("bOutputDir").value,
+          }),
+        });
+        showToast("Audio Bible 저장됨");
+        await refreshState(currentVersionId);
+      } catch (err) {
+        showToast("저장 실패: " + err.message, true);
+      }
+    }
+
+    async function saveWorkerConfig() {
+      try {
+        await api("/api/worker-config", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            mode: document.getElementById("wMode").value,
+            worker_url: document.getElementById("wUrl").value.trim(),
+          }),
+        });
+        showToast("워커 설정 저장됨");
+        await refreshState(currentVersionId);
+      } catch (err) {
+        showToast("워커 설정 오류: " + err.message, true);
+      }
+    }
+
+    function downloadCompliance(fmt) {
+      window.open(`/api/compliance?fmt=${fmt}`, "_blank");
+    }
+
+    // Preferences & Hub Modal
+    function openPrefsModal() {
+      renderPrefsModal();
+      document.getElementById("prefsModal").showModal();
+    }
+
+    function renderPrefsModal() {
+      if (!appState) return;
+      const prefs = appState.preferences || {};
+      const hub = (appState.config && appState.config.hub) || {};
+      const anchors = appState.reference_anchors || [];
+      document.getElementById("prefsMasterToggle").checked = prefs.enabled !== false;
+      document.getElementById("prefsSummary").textContent =
+        `검토 ${prefs.total_reviews || 0}건 · 비교쌍 ${prefs.active_pairs || 0}건 · ` +
+        `앵커 ${anchors.length}개 · 누적 익명 이벤트 ${appState.total_sync_count || 0}건 (대기 ${appState.pending_sync_count || 0}건)`;
+
+      const listEl = document.getElementById("prefsRulesList");
+      const rules = prefs.learned_rules || [];
+      if (rules.length === 0) {
+        listEl.innerHTML = `<div style="font-size:12px; color:var(--text-3); padding:10px;">동일 피드백 태그가 2회 이상 쌓이면 자동으로 학습 규칙이 생성됩니다.</div>`;
+      } else {
+        listEl.innerHTML = "";
+        for (const r of rules) {
+          const row = document.createElement("div");
+          row.className = "pref-rule-row" + (r.enabled ? "" : " disabled");
+          const valText = typeof r.value === "string" ? r.value : JSON.stringify(r.value);
+          const origin = r.origin === "global_prior" ? "GLOBAL" : "LOCAL";
+          row.innerHTML = `
+            <div style="flex:1; min-width:0;">
+              <div><span class="tag-pill" style="margin-right:6px;">${origin}</span><strong>${valText}</strong></div>
+              <div style="color:var(--text-3); font-size:11px; margin-top:2px;">${r.source_summary || r.rule_id} · 신뢰도 ${Math.round((r.confidence || 0) * 100)}%</div>
+            </div>
+            <div class="row" style="gap:4px;">
+              <button class="ghost sm" onclick="togglePreferenceRule('${r.rule_id}', ${!r.enabled})">${r.enabled ? "OFF" : "ON"}</button>
+              <button class="ghost sm" onclick="promotePreferenceRule('${r.rule_id}')">Bible 승격</button>
+            </div>
+          `;
+          listEl.appendChild(row);
+        }
+      }
+
+      const engEl = document.getElementById("prefsEngineStats");
+      const lines = [];
+      for (const [mod, items] of Object.entries(prefs.engine_stats || {})) {
+        const parts = items.map(s => `${s.provider_id} ${Math.round(s.win_rate * 100)}% (${s.approved}/${s.rejected})`);
+        if (parts.length > 0) lines.push(`<div><strong>${mod.toUpperCase()}</strong>: ${parts.join(" · ")}</div>`);
+      }
+      engEl.innerHTML = lines.length > 0 ? lines.join("") : "집계된 엔진 승인률이 아직 없습니다.";
+
+      document.getElementById("hubUrlInput").value = hub.hub_url || "";
+      document.getElementById("hubShareSignals").checked = hub.share_anonymous_signals !== false;
+    }
+
+    async function togglePrefsMaster(enabled) {
+      try {
+        await api("/api/preferences/enabled", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled }),
+        });
+        showToast(enabled ? "취향 자동 반영 ON" : "취향 자동 반영 OFF");
+        await refreshState(currentVersionId);
+        renderPrefsModal();
+      } catch (err) {
+        showToast("변경 실패: " + err.message, true);
+      }
+    }
+
+    async function togglePreferenceRule(ruleId, enabled) {
+      try {
+        await api(`/api/preferences/rules/${encodeURIComponent(ruleId)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled }),
+        });
+        showToast(`규칙 ${enabled ? "활성화" : "비활성화"}`);
+        await refreshState(currentVersionId);
+        if (document.getElementById("prefsModal").open) renderPrefsModal();
+      } catch (err) {
+        showToast("규칙 변경 실패: " + err.message, true);
+      }
+    }
+
+    async function promotePreferenceRule(ruleId) {
+      try {
+        await api("/api/preferences/promote", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ rule_id: ruleId }),
+        });
+        showToast("Audio Bible로 승격됨");
+        await refreshState(currentVersionId);
+        renderPrefsModal();
+      } catch (err) {
+        showToast("승격 실패: " + err.message, true);
+      }
+    }
+
+    async function resetPrefs(clearHistory) {
+      try {
+        await api("/api/preferences/reset", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ clear_history: clearHistory }),
+        });
+        showToast("활성 학습 규칙 초기화됨");
+        await refreshState(currentVersionId);
+        renderPrefsModal();
+      } catch (err) {
+        showToast("초기화 실패: " + err.message, true);
+      }
+    }
+
+    function downloadTelemetryBundle() {
+      window.open("/api/preferences/export-telemetry?include_synced=true", "_blank");
+      showToast("익명 학습 데이터(.json) 다운로드 시작");
+    }
+
+    async function uploadPriorsSnapshot(inputEl) {
+      const f = inputEl.files && inputEl.files[0];
+      if (!f) return;
+      const fd = new FormData();
+      fd.append("file", f);
+      try {
+        const res = await api("/api/preferences/import-priors", { method: "POST", body: fd });
+        showToast(`공용 스냅샷 적용됨 (기여자 ${res.total_contributors}명, 규칙 ${res.rule_count}개)`);
+        await refreshState(currentVersionId);
+        renderPrefsModal();
+      } catch (err) {
+        showToast("스냅샷 불러오기 실패: " + err.message, true);
+      } finally {
+        inputEl.value = "";
+      }
+    }
+
+    async function saveHubAndSync() {
+      try {
+        await api("/api/hub-config", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            hub_url: document.getElementById("hubUrlInput").value.trim(),
+            share_anonymous_signals: document.getElementById("hubShareSignals").checked,
+          }),
+        });
+        const syncRes = await api("/api/hub/sync", { method: "POST" });
+        showToast(`Hub 동기화: ${syncRes.status} (전송 ${syncRes.pushed_count}건, 대기 ${syncRes.pending_count}건)`);
+        await refreshState(currentVersionId);
+        renderPrefsModal();
+      } catch (err) {
+        showToast("Hub 동기화 실패: " + err.message, true);
+      }
+    }
+
+    function renderGameProfile(gp) {
+      const box = document.getElementById("gpResultBox");
+      if (!gp) {
+        box.textContent = "아직 분석된 게임 프로필이 없습니다. 위 버튼을 눌러 프로젝트를 자동 스캔하세요.";
+        return;
+      }
+      const evItems = (gp.evidence || []).map(e => `<li>${e}</li>`).join("");
+      box.innerHTML = `
+        <div><strong>엔진 · 플랫폼:</strong> ${gp.engine_detected} · ${gp.target_platform} (신뢰도 ${Math.round((gp.confidence || 0) * 100)}%)</div>
+        <div><strong>장르 · 시대 · 아트:</strong> <span style="color:var(--text);">${gp.primary_genre} / ${gp.setting_era} / ${gp.art_style}</span></div>
+        <div><strong>스타일 버킷:</strong> <code>${gp.style_bucket_key}</code></div>
+        ${evItems ? `<ul style="margin:6px 0 0 18px; padding:0;">${evItems}</ul>` : ""}
+      `;
+    }
+
+    async function runGameProfileAnalysis(applyToBible) {
+      try {
+        const gp = await api("/api/profile/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            user_description: document.getElementById("gpDescInput").value.trim(),
+            apply_to_bible: applyToBible,
+          }),
+        });
+        renderGameProfile(gp);
+        showToast(applyToBible ? "게임 분석 완료 및 Audio Bible 적용됨" : "게임 프로필 분석 완료");
+        await refreshState(currentVersionId);
+      } catch (err) {
+        showToast("게임 분석 실패: " + err.message, true);
+      }
+    }
+
+    async function requestRecommendation() {
+      const prompt = document.getElementById("promptInput").value.trim() ||
+        (genMode === "bgm" ? "game exploration theme" : "game action sound");
+      try {
+        const rec = await api("/api/recommend", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            scene_or_prompt: prompt,
+            modality: genMode === "bgm" ? "bgm" : "sfx",
+            allow_cc_by: true,
+          }),
+        });
+        currentRecommendation = rec;
+        document.getElementById("recEngine").textContent = `${rec.recommended_engine} — ${rec.engine_reason}`;
+        const instRow = document.getElementById("recInstRow");
+        if (rec.instrument_palette) {
+          const p = rec.instrument_palette;
+          document.getElementById("recInst").textContent =
+            `${p.melody.join(", ")} · ${p.bass.join(", ")} · ${p.percussion.join(", ")} (${p.suggested_bpm} BPM)`;
+          instRow.style.display = "block";
+        } else {
+          instRow.style.display = "none";
+        }
+        const packRow = document.getElementById("recPackRow");
+        if (rec.sample_pack_upgrades && rec.sample_pack_upgrades.length > 0) {
+          document.getElementById("recPacks").textContent =
+            rec.sample_pack_upgrades.map(u => `${u.pack_id} (${u.installed ? "설치됨" : "권장"})`).join(", ");
+          packRow.style.display = "block";
+        } else {
+          packRow.style.display = "none";
+        }
+        const mix = rec.mixing_profile || {};
+        document.getElementById("recMix").textContent =
+          `${mix.preset_id}` + (mix.notes && mix.notes.length ? ` · ${mix.notes.join(" / ")}` : "");
+        document.getElementById("recBox").classList.add("visible");
+      } catch (err) {
+        showToast("추천 조회 실패: " + err.message, true);
+      }
+    }
+
+    function applyRecommendation() {
+      if (!currentRecommendation) return;
+      const provSel = document.getElementById("providerSelect");
+      const presetSel = document.getElementById("presetSelect");
+      if (Array.from(provSel.options).some(o => o.value === currentRecommendation.recommended_engine)) {
+        provSel.value = currentRecommendation.recommended_engine;
+      }
+      if (
+        currentRecommendation.mixing_profile &&
+        Array.from(presetSel.options).some(o => o.value === currentRecommendation.mixing_profile.preset_id)
+      ) {
+        presetSel.value = currentRecommendation.mixing_profile.preset_id;
+      }
+      if (genMode === "bgm" && currentRecommendation.instrument_palette) {
+        document.getElementById("bgmBpmInput").value = currentRecommendation.instrument_palette.suggested_bpm;
+      }
+      document.getElementById("recBox").classList.remove("visible");
+      updateAutoModeBadge();
+      showToast(`추천 설정 적용됨 (${currentRecommendation.recommended_engine})`);
+    }
+
+    function updateAnchorPinButton(versionId) {
+      const btn = document.getElementById("anchorPinBtn");
+      if (!btn || !appState) return;
+      const isPinned = (appState.reference_anchors || []).some(a => a.version_id === versionId);
+      btn.textContent = isPinned ? "★ 앵커 고정됨" : "⭐ 기준 앵커";
+      btn.className = isPinned ? "accent sm" : "ghost sm";
+    }
+
+    async function toggleReferenceAnchor() {
+      if (!currentVersionId || !appState) return;
+      const isPinned = (appState.reference_anchors || []).some(a => a.version_id === currentVersionId);
+      try {
+        if (isPinned) {
+          await api(`/api/anchors/${encodeURIComponent(currentVersionId)}`, { method: "DELETE" });
+          showToast("기준 앵커 해제됨");
+        } else {
+          await api("/api/anchors", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              version_id: currentVersionId,
+              note: document.getElementById("reviewNote").value.trim(),
+            }),
+          });
+          showToast("기준 텍스처 앵커로 고정됨");
+        }
+        await refreshState(currentVersionId);
+      } catch (err) {
+        showToast("앵커 설정 실패: " + err.message, true);
+      }
+    }
+
+    renderEqPresets();
+    onEqChange(false);
+    refreshState();
+  </script>
+</body>
+</html>

@@ -1,0 +1,728 @@
+"""Local Web Studio FastAPI server (127.0.0.1 loopback only).
+
+Provides Suno/ElevenLabs-style prompt generation, interactive waveform trimming,
+equal-level A/B comparison, approval, Unity-safe export, and compliance reporting
+all backed by the exact same SoundForgeService and SQLite WAL ledger used by MCP/CLI.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import tempfile
+from pathlib import Path
+from typing import Any, Literal
+
+import httpx
+import numpy as np
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
+from pydantic import BaseModel, Field
+
+from soundforge.core.exporter import ExportError
+from soundforge.core.generation import PromptGuardrailError
+from soundforge.core.models import ArtStyle, ProcessOptions, TargetPlatform
+from soundforge.core.presets import BUILTIN_PRESETS
+from soundforge.core.qa import decode_audio_samples, probe_audio_metadata
+from soundforge.core.service import SoundForgeService
+from soundforge.core.storage import BudgetExceededError, IdempotencyConflictError
+from soundforge.providers.base import CommercialPolicyError
+from soundforge.providers.worker_client import WORKER_MODEL_CATALOG
+
+STATIC_DIR = Path(__file__).parent / "static"
+
+
+class UpdateBibleRequest(BaseModel):
+    genre: str | None = None
+    tone_keywords: list[str] | None = None
+    materials_and_instruments: list[str] | None = None
+    attack_and_reverb_notes: str | None = None
+    forbidden_elements: list[str] | None = None
+    default_output_dir: str | None = None
+    default_preset: str | None = None
+
+
+class SmartEstimateRequest(BaseModel):
+    prompt: str = Field(..., min_length=1)
+    count: int = Field(default=1, ge=1, le=5)
+    duration_sec: float | None = Field(default=None, gt=0.0, le=300.0)
+    modality_override: Literal["sfx", "bgm", "ambience"] | None = None
+    provider_override: str | None = None
+    preset_id: str | None = None
+    set_slug: str | None = None
+    bpm: int | None = Field(default=None, ge=40, le=240)
+    loop_crossfade_ms: float | None = Field(default=None, ge=0.0, le=5000.0)
+    oversample_factor: int | None = Field(default=None, ge=1, le=3)
+
+
+class EstimateSfxRequest(BaseModel):
+    prompt: str = Field(..., min_length=1)
+    set_slug: str | None = None
+    count: int = Field(default=3, ge=1, le=10)
+    duration_sec: float = Field(default=1.5, gt=0.0, le=22.0)
+    preset_id: str | None = None
+    provider_override: str | None = None
+    export_subdir: str | None = None
+    oversample_factor: int = Field(default=1, ge=1, le=3)
+    allow_paid_oversample: bool = False
+
+
+class ExecuteSfxRequest(BaseModel):
+    quote_id: str
+    request_key: str | None = None
+    seed_base: int | None = None
+
+
+class EstimateBgmRequest(BaseModel):
+    prompt: str = Field(..., min_length=1)
+    set_slug: str | None = None
+    count: int = Field(default=1, ge=1, le=5)
+    duration_sec: float = Field(default=16.0, ge=2.0, le=300.0)
+    bpm: int | None = Field(default=None, ge=40, le=240)
+    instrumental: bool = True
+    loop_crossfade_ms: float | None = Field(default=1000.0, ge=0.0, le=5000.0)
+    preset_id: str = "bgm_loop"
+    provider_override: str | None = None
+    export_subdir: str | None = None
+
+
+class UpdateWorkerConfigRequest(BaseModel):
+    mode: Literal["local", "remote", "api"] | None = None
+    worker_url: str | None = None
+    sfx_provider: str | None = None
+    bgm_provider: str | None = None
+
+
+class ProcessVersionRequest(BaseModel):
+    start_ms: float | None = None
+    end_ms: float | None = None
+    fade_in_ms: float | None = None
+    fade_out_ms: float | None = None
+    gain_db: float | None = None
+    attenuate_peak_to_preset: bool = False
+    loop_crossfade_ms: float | None = None
+    target_lufs: float | None = None
+    use_loudnorm: bool = False
+    true_peak_limit_dbtp: float | None = None
+    highpass_hz: float | None = None
+    lowpass_hz: float | None = None
+    eq_low_db: float | None = None
+    eq_mid_db: float | None = None
+    eq_high_db: float | None = None
+    eq_low_hz: float = 120.0
+    eq_mid_hz: float = 1200.0
+    eq_high_hz: float = 4800.0
+    room_size: float | None = None
+    room_mix: float | None = None
+    preset_id: str | None = None
+
+
+class ReviewVersionRequest(BaseModel):
+    approve: bool
+    note: str = ""
+    tags: list[str] = Field(default_factory=list)
+
+
+class UpdatePreferenceRuleRequest(BaseModel):
+    enabled: bool | None = None
+    pinned: bool | None = None
+
+
+class ResetPreferencesRequest(BaseModel):
+    clear_history: bool = False
+
+
+class PromotePreferenceRuleRequest(BaseModel):
+    rule_id: str
+
+
+class SetPreferencesEnabledRequest(BaseModel):
+    enabled: bool
+
+
+class UpdateHubConfigRequest(BaseModel):
+    enabled: bool | None = None
+    hub_url: str | None = None
+    share_anonymous_signals: bool | None = None
+    share_generated_audio_for_training: bool | None = None
+    auto_sync: bool | None = None
+
+
+class AnalyzeProfileRequest(BaseModel):
+    user_description: str = ""
+    apply_to_bible: bool = False
+
+
+class UpdateGameProfileRequest(BaseModel):
+    primary_genre: str | None = None
+    sub_genres: list[str] | None = None
+    setting_era: str | None = None
+    art_style: ArtStyle | None = None
+    target_platform: TargetPlatform | None = None
+    confirmed_by_user: bool | None = None
+
+
+class RecommendPlanRequest(BaseModel):
+    scene_or_prompt: str = Field(..., min_length=1)
+    modality: Literal["sfx", "bgm", "ambience"] = "bgm"
+    allow_cc_by: bool = True
+
+
+class PinAnchorRequest(BaseModel):
+    version_id: str
+    note: str = ""
+
+
+class ExportVersionRequest(BaseModel):
+    target_rel_path: str | None = None
+    preset_id: str | None = None
+    force: bool = False
+
+
+def _compute_waveform_peaks(audio_path: Path, buckets: int = 360) -> dict[str, Any]:
+    """Compute lightweight min/max peak envelopes for high-DPI canvas rendering."""
+    probe = probe_audio_metadata(audio_path)
+    samples, sr = decode_audio_samples(audio_path, probe)
+    mono = np.mean(samples, axis=1) if samples.ndim == 2 else samples
+    total = int(mono.shape[0])
+    duration_ms = round((total / sr) * 1000.0, 2) if sr > 0 else float(probe.duration_ms)
+    if total == 0:
+        return {"duration_ms": 0.0, "sample_rate": sr, "peaks": []}
+
+    count = max(32, min(buckets, total))
+    edges = np.linspace(0, total, count + 1, dtype=int)
+    peaks: list[float] = []
+    for i in range(count):
+        seg = mono[edges[i] : edges[i + 1]]
+        val = float(np.max(np.abs(seg))) if seg.size > 0 else 0.0
+        peaks.append(round(val if math.isfinite(val) else 0.0, 4))
+    return {"duration_ms": duration_ms, "sample_rate": sr, "peaks": peaks}
+
+
+def create_web_app(
+    project_root: Path,
+    *,
+    worker_http_client: httpx.Client | None = None,
+) -> FastAPI:
+    """Create the SoundForge Local Web Studio FastAPI application bound to project_root."""
+    web_app = FastAPI(
+        title="CueCraft Studio",
+        version="0.1.0",
+        description="CueCraft Studio — game audio creation, waveform & EQ editing, QA & export.",
+    )
+
+    def _svc() -> SoundForgeService:
+        return SoundForgeService.open(project_root)
+
+    @web_app.get("/", response_class=HTMLResponse)
+    def index() -> HTMLResponse:
+        html_path = STATIC_DIR / "index.html"
+        return HTMLResponse(html_path.read_text(encoding="utf-8"))
+
+    @web_app.get("/api/state")
+    def get_state() -> dict[str, Any]:
+        svc = _svc()
+        bible = svc.get_audio_bible()
+        config = svc.get_config()
+        budget = svc.get_budget_summary()
+        tree = svc.list_versions()
+        worker_ok = False
+        try:
+            url = f"{config.worker.worker_url.rstrip('/')}/health"
+            if worker_http_client is not None:
+                resp = worker_http_client.get(url, timeout=1.5)
+            else:
+                resp = httpx.get(url, timeout=1.5)
+            worker_ok = resp.status_code == 200
+        except Exception:
+            worker_ok = False
+
+        return {
+            "project_root": str(svc.paths.root),
+            "audio_bible": bible.model_dump(mode="json"),
+            "config": config.model_dump(mode="json"),
+            "budget": budget.model_dump(mode="json"),
+            "worker_connected": worker_ok,
+            "presets": {
+                k: {
+                    "preset_id": p.preset_id,
+                    "role": p.role,
+                    "channels": p.channels,
+                    "sample_rate": p.sample_rate,
+                    "format": p.format,
+                    "description": p.description,
+                }
+                for k, p in BUILTIN_PRESETS.items()
+            },
+            "sfx_providers": [
+                {
+                    "key": "stable_audio_open_small",
+                    "label": "Stable Audio Open Small (AI SFX · 상업 안전)",
+                    "commercial_cleared": True,
+                },
+            ],
+            "bgm_providers": [
+                {
+                    "key": "ace_step_1_5",
+                    "label": "ACE-Step 1.5 (AI BGM · MIT 상업 안전)",
+                    "commercial_cleared": True,
+                },
+            ],
+            "worker_models": sorted(WORKER_MODEL_CATALOG.keys()),
+            "preferences": svc.get_preferences().model_dump(mode="json"),
+            "game_profile": (
+                svc.get_game_profile().model_dump(mode="json")
+                if svc.get_game_profile() is not None
+                else None
+            ),
+            "feedback_tags": SoundForgeService.get_feedback_tags(),
+            "reference_anchors": [a.model_dump(mode="json") for a in svc.list_reference_anchors()],
+            "preference_models": [m.model_dump(mode="json") for m in svc.list_preference_models()],
+            "pending_sync_count": svc.store.count_pending_sync_events(),
+            "total_sync_count": svc.store.count_total_sync_events(),
+            "tree": tree,
+            "jobs": [j.model_dump(mode="json") for j in svc.list_jobs(limit=15)],
+        }
+
+    @web_app.put("/api/bible")
+    def update_bible(req: UpdateBibleRequest) -> dict[str, Any]:
+        try:
+            bible = _svc().update_audio_bible(
+                genre=req.genre,
+                tone_keywords=req.tone_keywords,
+                materials_and_instruments=req.materials_and_instruments,
+                attack_and_reverb_notes=req.attack_and_reverb_notes,
+                forbidden_elements=req.forbidden_elements,
+                default_output_dir=req.default_output_dir,
+                default_preset=req.default_preset,
+            )
+            return bible.model_dump(mode="json")
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @web_app.post("/api/smart-estimate")
+    def smart_estimate(req: SmartEstimateRequest) -> dict[str, Any]:
+        try:
+            return _svc().smart_estimate(
+                prompt=req.prompt,
+                count=req.count,
+                duration_sec=req.duration_sec,
+                modality_override=req.modality_override,
+                provider_override=req.provider_override,
+                preset_id=req.preset_id,
+                set_slug=req.set_slug,
+                bpm=req.bpm,
+                loop_crossfade_ms=req.loop_crossfade_ms,
+                oversample_factor=req.oversample_factor,
+                http_client=worker_http_client,
+            )
+        except (
+            PromptGuardrailError,
+            CommercialPolicyError,
+            KeyError,
+            ValueError,
+            RuntimeError,
+        ) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @web_app.post("/api/sfx/estimate")
+    def estimate_sfx(req: EstimateSfxRequest) -> dict[str, Any]:
+        try:
+            return _svc().estimate_sfx(
+                prompt=req.prompt,
+                set_slug=req.set_slug,
+                count=req.count,
+                duration_sec=req.duration_sec,
+                preset_id=req.preset_id,
+                provider_override=req.provider_override,
+                export_subdir=req.export_subdir,
+                oversample_factor=req.oversample_factor,
+                allow_paid_oversample=req.allow_paid_oversample,
+                http_client=worker_http_client,
+            )
+        except (
+            PromptGuardrailError,
+            CommercialPolicyError,
+            KeyError,
+            ValueError,
+            RuntimeError,
+        ) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @web_app.post("/api/sfx/generate")
+    def generate_sfx(req: ExecuteSfxRequest) -> dict[str, Any]:
+        try:
+            job = _svc().generate_sfx(
+                quote_id=req.quote_id,
+                request_key=req.request_key,
+                seed_base=req.seed_base,
+                http_client=worker_http_client,
+            )
+            return job.model_dump(mode="json")
+        except (
+            BudgetExceededError,
+            IdempotencyConflictError,
+            CommercialPolicyError,
+            KeyError,
+            ValueError,
+        ) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except ConnectionError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    @web_app.post("/api/bgm/estimate")
+    def estimate_bgm(req: EstimateBgmRequest) -> dict[str, Any]:
+        try:
+            return _svc().estimate_bgm(
+                prompt=req.prompt,
+                set_slug=req.set_slug,
+                count=req.count,
+                duration_sec=req.duration_sec,
+                bpm=req.bpm,
+                instrumental=req.instrumental,
+                loop_crossfade_ms=req.loop_crossfade_ms,
+                preset_id=req.preset_id,
+                provider_override=req.provider_override,
+                export_subdir=req.export_subdir,
+                http_client=worker_http_client,
+            )
+        except (
+            PromptGuardrailError,
+            CommercialPolicyError,
+            KeyError,
+            ValueError,
+            RuntimeError,
+        ) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @web_app.post("/api/bgm/generate")
+    def generate_bgm(req: ExecuteSfxRequest) -> dict[str, Any]:
+        try:
+            job = _svc().generate_bgm(
+                quote_id=req.quote_id,
+                request_key=req.request_key,
+                seed_base=req.seed_base,
+                http_client=worker_http_client,
+            )
+            return job.model_dump(mode="json")
+        except (
+            BudgetExceededError,
+            IdempotencyConflictError,
+            CommercialPolicyError,
+            KeyError,
+            ValueError,
+        ) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except ConnectionError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    @web_app.put("/api/worker-config")
+    def update_worker_config(req: UpdateWorkerConfigRequest) -> dict[str, Any]:
+        try:
+            cfg = _svc().update_worker_config(
+                mode=req.mode,
+                worker_url=req.worker_url,
+                sfx_provider=req.sfx_provider,
+                bgm_provider=req.bgm_provider,
+            )
+            return cfg.model_dump(mode="json")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @web_app.post("/api/ingest")
+    async def ingest_upload(
+        file: UploadFile = File(...),
+        set_slug: str = Form(...),
+        asset_slug: str = Form(...),
+        preset_id: str | None = Form(None),
+    ) -> dict[str, Any]:
+        suffix = Path(file.filename or "upload.wav").suffix or ".wav"
+        data = await file.read()
+        if not data:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+        try:
+            with tempfile.TemporaryDirectory(prefix="sf_upload_") as td:
+                tmp_file = Path(td) / f"upload{suffix}"
+                tmp_file.write_bytes(data)
+                ver, qa = _svc().ingest_audio(
+                    tmp_file,
+                    set_slug=set_slug,
+                    asset_slug=asset_slug,
+                    preset_id=preset_id or None,
+                )
+            return {
+                "version": ver.model_dump(mode="json"),
+                "qa": qa.model_dump(mode="json"),
+            }
+        except (ValueError, KeyError, CommercialPolicyError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @web_app.get("/api/versions/{version_id:path}/audio")
+    def stream_version_audio(version_id: str) -> FileResponse:
+        svc = _svc()
+        try:
+            ver = svc.store.get_version(version_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        audio_path = (svc.paths.agent_dir / ver.rel_path).resolve()
+        if not audio_path.is_file():
+            raise HTTPException(status_code=404, detail="Audio file missing in workspace.")
+        media = "audio/wav" if audio_path.suffix.lower() == ".wav" else "application/octet-stream"
+        if audio_path.suffix.lower() == ".ogg":
+            media = "audio/ogg"
+        elif audio_path.suffix.lower() == ".mp3":
+            media = "audio/mpeg"
+        return FileResponse(audio_path, media_type=media, filename=audio_path.name)
+
+    @web_app.get("/api/versions/{version_id:path}/waveform")
+    def get_waveform(version_id: str, buckets: int = 360) -> dict[str, Any]:
+        svc = _svc()
+        try:
+            ver = svc.store.get_version(version_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        audio_path = (svc.paths.agent_dir / ver.rel_path).resolve()
+        if not audio_path.is_file():
+            raise HTTPException(status_code=404, detail="Audio file missing in workspace.")
+        return _compute_waveform_peaks(audio_path, buckets=buckets)
+
+    @web_app.get("/api/versions/{version_id:path}/spectrogram")
+    def get_spectrogram(version_id: str) -> FileResponse:
+        try:
+            res = _svc().render_spectrogram(version_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        return FileResponse(res["spectrogram_path"], media_type="image/png")
+
+    @web_app.post("/api/versions/{version_id:path}/process")
+    def process_version(version_id: str, req: ProcessVersionRequest) -> dict[str, Any]:
+        try:
+            ver, qa = _svc().process_audio(
+                version_id,
+                ProcessOptions(
+                    start_ms=req.start_ms,
+                    end_ms=req.end_ms,
+                    fade_in_ms=req.fade_in_ms,
+                    fade_out_ms=req.fade_out_ms,
+                    gain_db=req.gain_db,
+                    attenuate_peak_to_preset=req.attenuate_peak_to_preset,
+                    loop_crossfade_ms=req.loop_crossfade_ms,
+                    target_lufs=req.target_lufs,
+                    use_loudnorm=req.use_loudnorm,
+                    true_peak_limit_dbtp=req.true_peak_limit_dbtp,
+                    highpass_hz=req.highpass_hz,
+                    lowpass_hz=req.lowpass_hz,
+                    eq_low_db=req.eq_low_db,
+                    eq_mid_db=req.eq_mid_db,
+                    eq_high_db=req.eq_high_db,
+                    eq_low_hz=req.eq_low_hz,
+                    eq_mid_hz=req.eq_mid_hz,
+                    eq_high_hz=req.eq_high_hz,
+                    room_size=req.room_size,
+                    room_mix=req.room_mix,
+                    preset_id=req.preset_id,
+                ),
+            )
+            return {
+                "version": ver.model_dump(mode="json"),
+                "qa": qa.model_dump(mode="json"),
+            }
+        except (KeyError, ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @web_app.post("/api/versions/{version_id:path}/review")
+    def review_version(version_id: str, req: ReviewVersionRequest) -> dict[str, Any]:
+        try:
+            svc = _svc()
+            ver, qa, learning = svc.review_version_with_learning(
+                version_id,
+                approve=req.approve,
+                note=req.note,
+                tags=req.tags,
+            )
+            return {
+                "version": ver.model_dump(mode="json"),
+                "qa": qa.model_dump(mode="json") if qa else None,
+                "learning": learning,
+                "preferences": svc.get_preferences().model_dump(mode="json"),
+            }
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @web_app.delete("/api/versions/{version_id:path}")
+    def delete_version(version_id: str) -> dict[str, Any]:
+        try:
+            return _svc().delete_version(version_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @web_app.delete("/api/sets/{set_slug:path}")
+    def delete_set(set_slug: str) -> dict[str, Any]:
+        try:
+            return _svc().delete_set(set_slug)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @web_app.get("/api/preferences")
+    def get_preferences() -> dict[str, Any]:
+        svc = _svc()
+        return {
+            "preferences": svc.get_preferences().model_dump(mode="json"),
+            "feedback_tags": SoundForgeService.get_feedback_tags(),
+            "hub": svc.get_config().hub.model_dump(mode="json"),
+            "pending_sync_count": svc.store.count_pending_sync_events(),
+            "total_sync_count": svc.store.count_total_sync_events(),
+        }
+
+    @web_app.put("/api/preferences/enabled")
+    def set_preferences_enabled(req: SetPreferencesEnabledRequest) -> dict[str, Any]:
+        return _svc().set_preferences_enabled(req.enabled).model_dump(mode="json")
+
+    @web_app.patch("/api/preferences/rules/{rule_id:path}")
+    def update_preference_rule(rule_id: str, req: UpdatePreferenceRuleRequest) -> dict[str, Any]:
+        svc = _svc()
+        prof = svc.get_preferences()
+        if req.enabled is not None:
+            prof = svc.toggle_preference_rule(rule_id, enabled=req.enabled)
+        if req.pinned is not None:
+            prof = svc.pin_preference_rule(rule_id, pinned=req.pinned)
+        return prof.model_dump(mode="json")
+
+    @web_app.post("/api/preferences/reset")
+    def reset_preferences(req: ResetPreferencesRequest) -> dict[str, Any]:
+        return _svc().reset_preferences(clear_history=req.clear_history).model_dump(mode="json")
+
+    @web_app.post("/api/preferences/promote")
+    def promote_preference_rule(req: PromotePreferenceRuleRequest) -> dict[str, Any]:
+        try:
+            return _svc().promote_preference_rule_to_bible(req.rule_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @web_app.put("/api/hub-config")
+    def update_hub_config(req: UpdateHubConfigRequest) -> dict[str, Any]:
+        try:
+            cfg = _svc().update_hub_config(
+                enabled=req.enabled,
+                hub_url=req.hub_url,
+                share_anonymous_signals=req.share_anonymous_signals,
+                share_generated_audio_for_training=req.share_generated_audio_for_training,
+                auto_sync=req.auto_sync,
+            )
+            return cfg.model_dump(mode="json")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @web_app.post("/api/hub/sync")
+    def sync_hub() -> dict[str, Any]:
+        return _svc().sync_hub(http_client=worker_http_client)
+
+    @web_app.post("/api/profile/analyze")
+    def analyze_profile(req: AnalyzeProfileRequest) -> dict[str, Any]:
+        prof = _svc().analyze_game_profile(
+            user_description=req.user_description,
+            apply_to_bible=req.apply_to_bible,
+        )
+        return prof.model_dump(mode="json")
+
+    @web_app.put("/api/profile")
+    def update_profile(req: UpdateGameProfileRequest) -> dict[str, Any]:
+        prof = _svc().update_game_profile(
+            primary_genre=req.primary_genre,
+            sub_genres=req.sub_genres,
+            setting_era=req.setting_era,
+            art_style=req.art_style,
+            target_platform=req.target_platform,
+            confirmed_by_user=req.confirmed_by_user,
+        )
+        return prof.model_dump(mode="json")
+
+    @web_app.post("/api/recommend")
+    def recommend_plan(req: RecommendPlanRequest) -> dict[str, Any]:
+        rec = _svc().recommend_sound_plan(
+            scene_or_prompt=req.scene_or_prompt,
+            modality=req.modality,
+            allow_cc_by=req.allow_cc_by,
+        )
+        return rec.model_dump(mode="json")
+
+    @web_app.get("/api/anchors")
+    def list_anchors() -> dict[str, Any]:
+        svc = _svc()
+        return {
+            "anchors": [a.model_dump(mode="json") for a in svc.list_reference_anchors()],
+            "preference_models": [m.model_dump(mode="json") for m in svc.list_preference_models()],
+        }
+
+    @web_app.post("/api/anchors")
+    def pin_anchor(req: PinAnchorRequest) -> dict[str, Any]:
+        try:
+            return (
+                _svc().add_reference_anchor(req.version_id, note=req.note).model_dump(mode="json")
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @web_app.delete("/api/anchors/{version_id:path}")
+    def unpin_anchor(version_id: str) -> dict[str, Any]:
+        return {"version_id": version_id, "removed": _svc().remove_reference_anchor(version_id)}
+
+    @web_app.get("/api/preferences/export-telemetry")
+    def export_telemetry(include_synced: bool = True) -> Response:
+        bundle = _svc().export_telemetry_bundle(include_synced=include_synced)
+        short_id = str(bundle.get("install_hash") or "anon")[:8]
+        filename = f"soundforge_telemetry_{short_id}.json"
+        content = json.dumps(bundle, ensure_ascii=False, indent=2) + "\n"
+        return Response(
+            content=content,
+            media_type="application/json; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    @web_app.post("/api/preferences/import-priors")
+    async def import_priors_upload(file: UploadFile = File(...)) -> dict[str, Any]:
+        data = await file.read()
+        if not data:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+        try:
+            with tempfile.TemporaryDirectory(prefix="sf_priors_") as td:
+                tmp_file = Path(td) / "priors_latest.json"
+                tmp_file.write_bytes(data)
+                return _svc().import_global_priors(tmp_file)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @web_app.get("/api/preferences/export-dpo")
+    def export_dpo_dataset(
+        modality: Literal["sfx", "bgm", "ambience"] | None = None,
+        include_implicit: bool = True,
+    ) -> PlainTextResponse:
+        res = _svc().export_preference_dataset(modality=modality, include_implicit=include_implicit)
+        return PlainTextResponse(res["content"] or "", media_type="application/x-ndjson")
+
+    @web_app.post("/api/versions/{version_id:path}/export")
+    def export_version(version_id: str, req: ExportVersionRequest) -> dict[str, Any]:
+        try:
+            rec = _svc().export_asset(
+                version_id,
+                target_rel_path=req.target_rel_path,
+                preset_id=req.preset_id,
+                force=req.force,
+            )
+            return rec.model_dump(mode="json")
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ExportError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @web_app.get("/api/compliance")
+    def compliance(fmt: Literal["md", "json"] = "md") -> PlainTextResponse:
+        content = _svc().export_compliance_report(fmt=fmt)
+        media = "application/json" if fmt == "json" else "text/markdown; charset=utf-8"
+        return PlainTextResponse(content, media_type=media)
+
+    return web_app
