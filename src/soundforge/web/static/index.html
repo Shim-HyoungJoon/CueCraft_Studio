@@ -996,6 +996,40 @@
     }
     .check-row input[type="checkbox"] { width: auto; accent-color: var(--accent); cursor: pointer; }
 
+    .gdd-dropzone {
+      padding: 14px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px dashed var(--border-strong);
+      background: var(--bg);
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .gdd-dropzone:hover, .gdd-dropzone.dragover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .gdd-doc-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .gdd-mood-banner {
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--accent-soft);
+      border: 1px solid rgba(129, 140, 248, 0.32);
+      color: #e0e7ff;
+      margin-bottom: 10px;
+      line-height: 1.55;
+    }
+
     /* Toast */
     .toast {
       position: fixed;
@@ -1573,15 +1607,28 @@
     <div id="paneProfile" class="settings-pane">
       <div style="display:flex; flex-direction:column; gap:10px;">
         <div>
-          <label class="field-label" for="gpDescInput">게임 한 줄 설명 (선택 · 프로젝트 폴더와 함께 분석)</label>
+          <label class="field-label">게임 기획서 · 세계관 문서 추가 (PDF / Word / PPT / Markdown / TXT)</label>
+          <div id="gddDropZone" class="gdd-dropzone"
+               onclick="document.getElementById('gddFileInput').click()"
+               ondragover="onGddDragOver(event)"
+               ondragleave="onGddDragLeave(event)"
+               ondrop="onGddDrop(event)">
+            <div style="font-size:12.5px; color:var(--text); font-weight:550;">📄 클릭하거나 기획서 파일을 여기로 끌어다 놓으세요</div>
+            <div style="font-size:11px; color:var(--text-3); margin-top:3px;">.pdf · .docx · .pptx · .md · .txt · .yaml · .json (여러 파일 추가 가능 · 최대 15MB)</div>
+            <input id="gddFileInput" type="file" multiple accept=".pdf,.docx,.pptx,.md,.txt,.yaml,.yml,.json,.csv,.html,.asset" style="display:none;" onchange="uploadGddFiles(this.files)" />
+          </div>
+          <div id="gddDocsList" style="display:flex; flex-direction:column; gap:6px; margin-top:8px;"></div>
+        </div>
+        <div>
+          <label class="field-label" for="gpDescInput">추가 게임 설명 (선택 · 기획서와 함께 분석)</label>
           <input id="gpDescInput" type="text" placeholder="예: 동양 무협 다크 액션 RPG, 실사 3D, 철검 패링 전투 중심" />
         </div>
         <div class="row">
-          <button class="primary sm" onclick="runGameProfileAnalysis(false)">프로젝트 자동 분석</button>
-          <button class="approve sm" onclick="runGameProfileAnalysis(true)">분석 후 Audio Bible에 적용</button>
+          <button id="gpAnalyzeBtn" class="primary sm" onclick="runGameProfileAnalysis(false)">기획서·분위기 분석</button>
+          <button id="gpAnalyzeApplyBtn" class="approve sm" onclick="runGameProfileAnalysis(true)">분석 후 Audio Bible에 적용</button>
         </div>
-        <div id="gpResultBox" style="padding:12px; border-radius:var(--radius-sm); background:var(--bg); border:1px solid var(--border); font-size:12px; color:var(--text-2); line-height:1.7;">
-          아직 분석된 게임 프로필이 없습니다.
+        <div id="gpResultBox" style="padding:12px; border-radius:var(--radius-sm); background:var(--bg); border:1px solid var(--border); font-size:12px; color:var(--text-2); line-height:1.7; max-height:260px; overflow-y:auto;">
+          아직 분석된 게임 프로필이 없습니다. 기획서를 올리거나 설명을 입력한 뒤 분석 버튼을 누르세요.
         </div>
       </div>
     </div>
@@ -3151,6 +3198,7 @@
       document.getElementById("bForbidden").value = (b.forbidden_elements || []).join(", ");
       document.getElementById("bOutputDir").value = b.default_output_dir || "Assets/Audio";
 
+      renderGameDocs(appState ? (appState.game_docs || []) : []);
       renderGameProfile(appState ? appState.game_profile : null);
 
       const w = appState.config.worker;
@@ -3402,22 +3450,134 @@
       }
     }
 
+    function onGddDragOver(e) {
+      e.preventDefault();
+      document.getElementById("gddDropZone").classList.add("dragover");
+    }
+
+    function onGddDragLeave(e) {
+      e.preventDefault();
+      document.getElementById("gddDropZone").classList.remove("dragover");
+    }
+
+    function onGddDrop(e) {
+      e.preventDefault();
+      document.getElementById("gddDropZone").classList.remove("dragover");
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        uploadGddFiles(e.dataTransfer.files);
+      }
+    }
+
+    function renderGameDocs(docs) {
+      const box = document.getElementById("gddDocsList");
+      if (!box) return;
+      box.innerHTML = "";
+      if (!docs || docs.length === 0) return;
+      for (const doc of docs) {
+        const row = document.createElement("div");
+        row.className = "gdd-doc-row";
+        const info = document.createElement("div");
+        info.style.cssText = "min-width:0; flex:1;";
+        const title = document.createElement("div");
+        title.style.cssText = "color:var(--text); font-weight:550; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;";
+        title.textContent = `📄 ${doc.filename}`;
+        const sub = document.createElement("div");
+        sub.style.cssText = "font-size:11px; color:var(--text-3);";
+        sub.textContent = `${(doc.char_count || 0).toLocaleString()}자 추출됨`;
+        info.append(title, sub);
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "del-icon-btn";
+        delBtn.style.opacity = "0.75";
+        delBtn.textContent = "×";
+        delBtn.title = `${doc.filename} 삭제`;
+        delBtn.onclick = () => deleteGameDoc(doc.doc_id, doc.filename);
+
+        row.append(info, delBtn);
+        box.appendChild(row);
+      }
+    }
+
+    async function uploadGddFiles(fileList) {
+      const files = Array.from(fileList || []);
+      if (files.length === 0) return;
+      let uploaded = 0;
+      let latestDocs = null;
+      for (const f of files) {
+        const fd = new FormData();
+        fd.append("file", f);
+        try {
+          const res = await api("/api/profile/docs", { method: "POST", body: fd });
+          latestDocs = res.docs;
+          uploaded++;
+        } catch (err) {
+          showToast(`기획서 업로드 실패 (${f.name}): ${err.message}`, true);
+        }
+      }
+      document.getElementById("gddFileInput").value = "";
+      if (uploaded > 0) {
+        if (latestDocs) renderGameDocs(latestDocs);
+        showToast(`기획서 ${uploaded}건 등록됨 — 이제 분석 버튼을 눌러 분위기를 추출하세요.`);
+        await refreshState(currentVersionId);
+        renderGameDocs(appState ? (appState.game_docs || []) : []);
+      }
+    }
+
+    async function deleteGameDoc(docId, filename) {
+      try {
+        const res = await api(`/api/profile/docs/${encodeURIComponent(docId)}`, { method: "DELETE" });
+        renderGameDocs(res.docs || []);
+        showToast(`기획서 제거됨: ${filename}`);
+        await refreshState(currentVersionId);
+      } catch (err) {
+        showToast("기획서 삭제 실패: " + err.message, true);
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
     function renderGameProfile(gp) {
       const box = document.getElementById("gpResultBox");
       if (!gp) {
-        box.textContent = "아직 분석된 게임 프로필이 없습니다. 위 버튼을 눌러 프로젝트를 자동 스캔하세요.";
+        box.textContent = "아직 분석된 게임 프로필이 없습니다. 기획서를 올리거나 설명을 입력한 뒤 분석 버튼을 누르세요.";
         return;
       }
-      const evItems = (gp.evidence || []).map(e => `<li>${e}</li>`).join("");
+      const backendLabel = gp.analysis_backend === "gemini" ? "✨ Gemini AI 심층 분석" : "로컬 휴리스틱 분석";
+      const moodHtml = gp.mood_summary_ko
+        ? `<div class="gdd-mood-banner"><div style="font-size:11px; opacity:0.85; margin-bottom:3px;">${backendLabel}</div><div>${escapeHtml(gp.mood_summary_ko)}</div></div>`
+        : "";
+      const docsHtml = (gp.analyzed_docs && gp.analyzed_docs.length > 0)
+        ? `<div><strong>분석된 기획서:</strong> ${gp.analyzed_docs.map(escapeHtml).join(", ")}</div>`
+        : "";
+      const sugg = gp.suggested_audio_bible || {};
+      const toneStr = (sugg.tone_keywords || []).join(", ");
+      const matStr = (sugg.materials_and_instruments || []).join(", ");
+      const atkStr = sugg.attack_and_reverb_notes || "";
+      const evItems = (gp.evidence || []).map(e => `<li>${escapeHtml(e)}</li>`).join("");
       box.innerHTML = `
-        <div><strong>엔진 · 플랫폼:</strong> ${gp.engine_detected} · ${gp.target_platform} (신뢰도 ${Math.round((gp.confidence || 0) * 100)}%)</div>
-        <div><strong>장르 · 시대 · 아트:</strong> <span style="color:var(--text);">${gp.primary_genre} / ${gp.setting_era} / ${gp.art_style}</span></div>
-        <div><strong>스타일 버킷:</strong> <code>${gp.style_bucket_key}</code></div>
+        ${moodHtml}
+        <div><strong>장르 · 시대 · 아트:</strong> <span style="color:var(--text);">${escapeHtml(gp.primary_genre)} / ${escapeHtml(gp.setting_era)} / ${escapeHtml(gp.art_style)}</span></div>
+        <div><strong>플랫폼 · 신뢰도:</strong> ${escapeHtml(gp.target_platform)} (${Math.round((gp.confidence || 0) * 100)}%) · <code>${escapeHtml(gp.style_bucket_key)}</code></div>
+        ${docsHtml}
+        ${toneStr ? `<div><strong>추천 톤:</strong> ${escapeHtml(toneStr)}</div>` : ""}
+        ${matStr ? `<div><strong>추천 재질·악기:</strong> ${escapeHtml(matStr)}</div>` : ""}
+        ${atkStr ? `<div><strong>어택·잔향 지침:</strong> ${escapeHtml(atkStr)}</div>` : ""}
         ${evItems ? `<ul style="margin:6px 0 0 18px; padding:0;">${evItems}</ul>` : ""}
       `;
     }
 
     async function runGameProfileAnalysis(applyToBible) {
+      const btn1 = document.getElementById("gpAnalyzeBtn");
+      const btn2 = document.getElementById("gpAnalyzeApplyBtn");
+      if (btn1) btn1.disabled = true;
+      if (btn2) { btn2.disabled = true; btn2.textContent = "분석 중..."; }
       try {
         const gp = await api("/api/profile/analyze", {
           method: "POST",
@@ -3428,10 +3588,21 @@
           }),
         });
         renderGameProfile(gp);
-        showToast(applyToBible ? "게임 분석 완료 및 Audio Bible 적용됨" : "게임 프로필 분석 완료");
+        showToast(applyToBible ? "기획서 분석 완료 및 Audio Bible 자동 적용됨" : "기획서·게임 분위기 분석 완료");
         await refreshState(currentVersionId);
+        if (applyToBible && appState && appState.audio_bible) {
+          const b = appState.audio_bible;
+          document.getElementById("bGenre").value = b.genre || "";
+          document.getElementById("bTone").value = (b.tone_keywords || []).join(", ");
+          document.getElementById("bMaterials").value = (b.materials_and_instruments || []).join(", ");
+          document.getElementById("bAttack").value = b.attack_and_reverb_notes || "";
+          document.getElementById("bForbidden").value = (b.forbidden_elements || []).join(", ");
+        }
       } catch (err) {
         showToast("게임 분석 실패: " + err.message, true);
+      } finally {
+        if (btn1) btn1.disabled = false;
+        if (btn2) { btn2.disabled = false; btn2.textContent = "분석 후 Audio Bible에 적용"; }
       }
     }
 

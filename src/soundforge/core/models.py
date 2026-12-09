@@ -408,6 +408,9 @@ class GameProfile(BaseModel):
     target_platform: TargetPlatform = "pc_console"
     style_bucket_key: str = "adventure_rpg:high_fantasy:stylized_3d"
     confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+    mood_summary_ko: str = ""
+    analyzed_docs: list[str] = Field(default_factory=list)
+    analysis_backend: str = "local_heuristic"
     evidence: list[str] = Field(default_factory=list)
     audio_sample_summary: AudioSampleSummary = Field(default_factory=AudioSampleSummary)
     suggested_audio_bible: dict[str, Any] = Field(default_factory=dict)

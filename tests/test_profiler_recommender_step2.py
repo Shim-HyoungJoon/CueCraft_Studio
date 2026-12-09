@@ -7,6 +7,7 @@ import ast
 import asyncio
 import io
 import json
+import zipfile
 from pathlib import Path
 
 import httpx
@@ -17,6 +18,7 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from soundforge.cli import app as cli_app
+from soundforge.core.gdd import extract_text_from_gdd_bytes
 from soundforge.core.recommender import (
     enrich_prompt_for_generation,
     infer_modality_from_prompt,
@@ -426,3 +428,160 @@ def test_5_smart_prompt_auto_routing_korean_translator_and_modal_clap(
     assert "/embed/audio" in modal_src
     assert '"embed_audio"' in modal_src
     assert "clap_htsat_512d" in modal_src
+
+
+def _make_minimal_docx(paragraphs: list[str]) -> bytes:
+    body = "".join(f"<w:p><w:r><w:t>{p}</w:t></w:r></w:p>" for p in paragraphs)
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        f"<w:body>{body}</w:body></w:document>"
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("word/document.xml", xml.encode("utf-8"))
+    return buf.getvalue()
+
+
+def _make_minimal_pptx(slides: list[str]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for idx, text in enumerate(slides, 1):
+            xml = (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+                'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+                f"<p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>{text}</a:t></a:r></a:p>"
+                "</p:txBody></p:sp></p:spTree></p:cSld></p:sld>"
+            )
+            zf.writestr(f"ppt/slides/slide{idx}.xml", xml.encode("utf-8"))
+    return buf.getvalue()
+
+
+def test_6_gdd_upload_docx_pptx_gemini_analysis_and_web_api(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SOUNDFORGE_HOME", str(tmp_path / "sf_home"))
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+
+    # 1. Extract text cleanly from .docx, .pptx, and Korean CP949 .txt
+    docx_bytes = _make_minimal_docx(
+        ["프로젝트 검혼 — 동양 무협 다크 액션 RPG", "핵심 전투: 철검 패링, 대나무 숲 결투"]
+    )
+    pptx_bytes = _make_minimal_pptx(
+        ["Art Direction: Realistic 3D Eastern Wuxia", "Target Platform: PC Steam"]
+    )
+    assert "동양 무협" in extract_text_from_gdd_bytes("gdd.docx", docx_bytes)
+    assert "Eastern Wuxia" in extract_text_from_gdd_bytes("pitch.pptx", pptx_bytes)
+    cp949_bytes = "고딕 호러 미스터리 오르골 공포 게임".encode("cp949")
+    assert "고딕 호러" in extract_text_from_gdd_bytes("notes.txt", cp949_bytes)
+
+    # 2. Web Studio GDD upload/list/delete + offline heuristic analysis E2E
+    proj = tmp_path / "GddWebGame"
+    SoundForgeService.init_project(proj)
+    web_app = create_web_app(proj)
+    with TestClient(web_app) as client:
+        html = client.get("/").text
+        assert "gddDropZone" in html
+        assert "uploadGddFiles" in html
+
+        r_up1 = client.post(
+            "/api/profile/docs",
+            files={
+                "file": (
+                    "게임기획서.docx",
+                    docx_bytes,
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                )
+            },
+        )
+        assert r_up1.status_code == 200, r_up1.text
+        doc1 = r_up1.json()["doc"]
+        assert doc1["filename"] == "게임기획서.docx"
+        assert doc1["char_count"] > 20
+
+        r_up2 = client.post(
+            "/api/profile/docs",
+            files={"file": ("pitch.pptx", pptx_bytes, "application/octet-stream")},
+        )
+        assert r_up2.status_code == 200
+        assert len(r_up2.json()["docs"]) == 2
+
+        r_an = client.post(
+            "/api/profile/analyze",
+            json={"user_description": "", "apply_to_bible": True},
+        )
+        assert r_an.status_code == 200, r_an.text
+        prof = r_an.json()
+        assert prof["setting_era"] == "eastern_historical"
+        assert prof["analysis_backend"] == "local_heuristic"
+        assert "게임기획서.docx" in prof["analyzed_docs"]
+        assert prof["mood_summary_ko"] != ""
+
+        r_del = client.delete(f"/api/profile/docs/{doc1['doc_id']}")
+        assert r_del.status_code == 200
+        assert len(r_del.json()["docs"]) == 1
+
+    # 3. Deep Gemini Audio Director GDD analysis with MockTransport -> auto-applies to Audio Bible
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gdd-key")
+
+    def _gemini_gdd_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "primary_genre": "eastern_wuxia",
+                                            "sub_genres": ["action_rpg"],
+                                            "setting_era": "eastern_historical",
+                                            "art_style": "realistic_3d",
+                                            "target_platform": "pc_console",
+                                            "mood_summary_ko": (
+                                                "고요한 대나무 숲 속 묵직한 철검 패링과 "
+                                                "국악기 여운이 어우러진 무협 액션입니다."
+                                            ),
+                                            "tone_keywords": [
+                                                "gritty",
+                                                "restrained",
+                                                "organic",
+                                                "tense",
+                                            ],
+                                            "materials_and_instruments": [
+                                                "forged iron",
+                                                "bamboo",
+                                                "guqin",
+                                                "taiko",
+                                            ],
+                                            "attack_and_reverb_notes": (
+                                                "crisp steel onset, controlled courtyard room"
+                                            ),
+                                            "evidence": [
+                                                "핵심 키워드: 철검 패링 · 대나무 숲 결투"
+                                            ],
+                                        }
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    svc = SoundForgeService.open(proj)
+    svc.upload_game_doc("세계관기획서.md", "# 검혼\n고요한 대나무 숲의 무협 액션".encode())
+    with httpx.Client(transport=httpx.MockTransport(_gemini_gdd_handler)) as mock_llm:
+        gp = svc.analyze_game_profile(apply_to_bible=True, llm_http_client=mock_llm)
+        assert gp.analysis_backend == "gemini"
+        assert "대나무 숲" in gp.mood_summary_ko
+        assert gp.confidence >= 0.88
+        bible = svc.get_audio_bible()
+        assert "forged iron" in bible.materials_and_instruments
+        assert "restrained" in bible.tone_keywords
+        assert "controlled courtyard room" in bible.attack_and_reverb_notes

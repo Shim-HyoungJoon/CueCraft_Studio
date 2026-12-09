@@ -9,6 +9,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from soundforge.core.gdd import analyze_gdd_with_gemini
 from soundforge.core.models import (
     ArtStyle,
     AudioBible,
@@ -565,6 +566,8 @@ def analyze_game_project(
     bible: AudioBible | None = None,
     user_description: str = "",
     recent_prompts: list[str] | None = None,
+    extra_docs: list[tuple[str, str]] | None = None,
+    llm_http_client: Any | None = None,
 ) -> GameProfile:
     """Safely scan a game project directory and infer genre, setting, art style, and platform."""
     root = project_root.resolve()
@@ -684,6 +687,16 @@ def analyze_game_project(
         for tok in _tokenize_identifier(joined):
             token_counts[tok] += 2
 
+    analyzed_doc_names: list[str] = []
+    if extra_docs:
+        for fname, doc_text in extra_docs:
+            analyzed_doc_names.append(fname)
+            snippet = doc_text[:_MAX_DOC_BYTES * 2]
+            text_chunks.append(snippet)
+            for tok in _tokenize_identifier(snippet):
+                token_counts[tok] += 3
+            evidence.append(f"업로드 기획서 분석: {fname} ({len(doc_text):,}자)")
+
     raw_text_lower = "\n".join(text_chunks).lower()
 
     # 4. Classify primary genre, setting, art style, and platform
@@ -753,13 +766,66 @@ def analyze_game_project(
     tpl = _SETTING_BIBLE_TEMPLATES.get(setting_era, _SETTING_BIBLE_TEMPLATES["high_fantasy"])
     pretty_genre = f"{primary_genre.replace('_', ' ').title()} ({setting_era.replace('_', ' ')})"
     default_preset = "sfx_2d_ui" if art_style in ("pixel_retro", "minimal") else "unity_3d_sfx"
-    suggested_bible = {
+    suggested_bible: dict[str, Any] = {
         "genre": pretty_genre,
         "tone_keywords": list(tpl["tone_keywords"]),
         "materials_and_instruments": list(tpl["materials_and_instruments"]),
         "attack_and_reverb_notes": str(tpl["attack_and_reverb_notes"]),
         "default_preset": default_preset,
     }
+    mood_summary_ko = ""
+    analysis_backend = "local_heuristic"
+
+    # Deep Gemini Audio Director analysis when GDD documents are uploaded (or mock LLM injected)
+    if extra_docs or llm_http_client is not None:
+        llm_res = analyze_gdd_with_gemini(
+            extra_docs or [],
+            user_description=user_description,
+            http_client=llm_http_client,
+        )
+        if llm_res:
+            analysis_backend = "gemini"
+            if llm_res.get("primary_genre"):
+                primary_genre = str(llm_res["primary_genre"])
+            if llm_res.get("sub_genres"):
+                sub_genres = list(llm_res["sub_genres"])
+            if llm_res.get("setting_era"):
+                setting_era = str(llm_res["setting_era"])
+            if llm_res.get("art_style"):
+                art_style = llm_res["art_style"]
+            if llm_res.get("target_platform"):
+                target_platform = llm_res["target_platform"]
+            if llm_res.get("mood_summary_ko"):
+                mood_summary_ko = str(llm_res["mood_summary_ko"])
+
+            pretty_genre = (
+                f"{primary_genre.replace('_', ' ').title()} ({setting_era.replace('_', ' ')})"
+            )
+            default_preset = (
+                "sfx_2d_ui" if art_style in ("pixel_retro", "minimal") else "unity_3d_sfx"
+            )
+            suggested_bible["genre"] = pretty_genre
+            suggested_bible["default_preset"] = default_preset
+            if llm_res.get("tone_keywords"):
+                suggested_bible["tone_keywords"] = list(llm_res["tone_keywords"])
+            if llm_res.get("materials_and_instruments"):
+                suggested_bible["materials_and_instruments"] = list(
+                    llm_res["materials_and_instruments"]
+                )
+            if llm_res.get("attack_and_reverb_notes"):
+                suggested_bible["attack_and_reverb_notes"] = str(
+                    llm_res["attack_and_reverb_notes"]
+                )
+            if llm_res.get("evidence"):
+                evidence = [*list(llm_res["evidence"]), *evidence]
+            confidence = max(confidence, 0.88)
+
+    if not mood_summary_ko:
+        tone_preview = ", ".join(suggested_bible["tone_keywords"][:4])
+        mood_summary_ko = (
+            f"{pretty_genre} · {art_style.replace('_', ' ')}({target_platform}) 기준의 "
+            f"{tone_preview} 사운드 톤으로 분석되었습니다."
+        )
 
     style_bucket_key = f"{primary_genre}:{setting_era}:{art_style}"
     return GameProfile(
@@ -772,6 +838,9 @@ def analyze_game_project(
         target_platform=target_platform,
         style_bucket_key=style_bucket_key,
         confidence=confidence,
+        mood_summary_ko=mood_summary_ko,
+        analyzed_docs=analyzed_doc_names,
+        analysis_backend=analysis_backend,
         evidence=evidence[:12],
         audio_sample_summary=audio_summary,
         suggested_audio_bible=suggested_bible,

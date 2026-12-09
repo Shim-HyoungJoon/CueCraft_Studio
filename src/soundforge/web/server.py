@@ -444,6 +444,7 @@ def create_web_app(
                 if svc.get_game_profile() is not None
                 else None
             ),
+            "game_docs": svc.list_game_docs(),
             "feedback_tags": SoundForgeService.get_feedback_tags(),
             "reference_anchors": [a.model_dump(mode="json") for a in svc.list_reference_anchors()],
             "preference_models": [m.model_dump(mode="json") for m in svc.list_preference_models()],
@@ -812,6 +813,30 @@ def create_web_app(
     @web_app.post("/api/hub/sync")
     def sync_hub() -> dict[str, Any]:
         return _svc().sync_hub(http_client=worker_http_client)
+
+    @web_app.get("/api/profile/docs")
+    def list_profile_docs() -> dict[str, Any]:
+        return {"docs": _svc().list_game_docs()}
+
+    @web_app.post("/api/profile/docs")
+    async def upload_profile_doc(file: UploadFile = File(...)) -> dict[str, Any]:
+        data = await file.read()
+        if not data:
+            raise HTTPException(status_code=400, detail="비어 있는 파일입니다.")
+        try:
+            svc = _svc()
+            doc = svc.upload_game_doc(file.filename or "game_design.txt", data)
+            return {"doc": doc, "docs": svc.list_game_docs()}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @web_app.delete("/api/profile/docs/{doc_id:path}")
+    def delete_profile_doc(doc_id: str) -> dict[str, Any]:
+        svc = _svc()
+        removed = svc.delete_game_doc(doc_id)
+        if not removed:
+            raise HTTPException(status_code=404, detail=f"Document '{doc_id}' not found.")
+        return {"doc_id": doc_id, "deleted": True, "docs": svc.list_game_docs()}
 
     @web_app.post("/api/profile/analyze")
     def analyze_profile(req: AnalyzeProfileRequest) -> dict[str, Any]:

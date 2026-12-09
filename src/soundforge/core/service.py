@@ -9,6 +9,18 @@ from soundforge.core.compliance import render_compliance_report
 from soundforge.core.dsp import ingest_raw_bytes, process_audio_file
 from soundforge.core.embeddings import extract_acoustic_32d_from_file, vector_to_blob
 from soundforge.core.exporter import export_approved_version
+from soundforge.core.gdd import (
+    delete_game_doc as remove_saved_game_doc,
+)
+from soundforge.core.gdd import (
+    list_game_docs as read_saved_game_docs,
+)
+from soundforge.core.gdd import (
+    load_game_docs_text,
+)
+from soundforge.core.gdd import (
+    save_game_doc as persist_game_doc,
+)
 from soundforge.core.generation import (
     estimate_bgm_job,
     estimate_sfx_job,
@@ -143,13 +155,26 @@ class SoundForgeService:
     def get_game_profile(self) -> GameProfile | None:
         return load_game_profile(self.paths)
 
+    def list_game_docs(self) -> list[dict[str, Any]]:
+        """List uploaded game design documents stored for atmosphere/profile analysis."""
+        return read_saved_game_docs(self.paths.agent_dir)
+
+    def upload_game_doc(self, filename: str, data: bytes) -> dict[str, Any]:
+        """Extract text from an uploaded GDD (PDF/DOCX/PPTX/MD/TXT) and store it in the project."""
+        return persist_game_doc(self.paths.agent_dir, filename, data)
+
+    def delete_game_doc(self, doc_id: str) -> bool:
+        """Delete an uploaded GDD document by doc_id."""
+        return remove_saved_game_doc(self.paths.agent_dir, doc_id)
+
     def analyze_game_profile(
         self,
         *,
         user_description: str = "",
         apply_to_bible: bool = False,
+        llm_http_client: Any | None = None,
     ) -> GameProfile:
-        """Scan project directory, docs, and audio samples to infer and save GameProfile."""
+        """Scan project directory, uploaded GDD docs, and audio to infer and save GameProfile."""
         bible = self.get_audio_bible()
         recent_jobs = self.store.list_jobs(limit=20)
         recent_prompts = [
@@ -157,11 +182,14 @@ class SoundForgeService:
             for j in recent_jobs
             if isinstance(j.payload, dict) and j.payload.get("prompt")
         ]
+        extra_docs = load_game_docs_text(self.paths.agent_dir)
         profile = analyze_game_project(
             self.paths.root,
             bible=bible,
             user_description=user_description,
             recent_prompts=recent_prompts,
+            extra_docs=extra_docs,
+            llm_http_client=llm_http_client,
         )
         if apply_to_bible and profile.suggested_audio_bible:
             sugg = profile.suggested_audio_bible

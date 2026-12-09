@@ -59,6 +59,7 @@ web_image = (
         "httpx>=0.27.0",
         "numpy>=1.26.0",
         "pydantic>=2.7.0",
+        "pypdf>=5.0.0",
         "pyyaml>=6.0.1",
         "scipy>=1.13.0",
         "soundfile>=0.12.1",

@@ -32,6 +32,7 @@ GITIGNORE_ENTRIES: tuple[str, ...] = (
     ".sound-agent/state.sqlite-shm",
     ".sound-agent/manifest.json",
     ".sound-agent/workspace/",
+    ".sound-agent/game_docs/",
 )
 
 
