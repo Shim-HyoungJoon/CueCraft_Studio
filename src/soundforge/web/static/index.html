@@ -1041,6 +1041,7 @@
       <button class="ghost sm" onclick="document.getElementById('uploadModal').showModal()">+ 업로드</button>
       <button class="ghost sm" id="prefsBtn" onclick="openPrefsModal()">취향 학습 (0)</button>
       <button class="ghost sm" onclick="openSettingsModal('bible')">설정</button>
+      <button class="ghost sm" id="logoutBtn" style="display:none;" onclick="logoutStudio()" title="로그아웃">로그아웃</button>
       <button class="ghost icon-btn" onclick="refreshState()" title="새로고침">↻</button>
     </div>
   </header>
@@ -1421,16 +1422,20 @@
 
             <section class="panel-card">
               <h3 class="section-title">
-                <span>게임 폴더 내보내기</span>
+                <span id="exportCardTitle">게임 폴더 내보내기</span>
                 <span id="qaBadge" class="tag-pill"></span>
               </h3>
-              <div class="row">
+              <div id="localExportRow" class="row">
                 <input id="exportPath" class="grow" type="text" placeholder="SFX/Combat/sword_hit_01.wav" />
                 <button class="primary" id="exportBtn" onclick="exportCurrentVersion()">내보내기</button>
+                <button class="sm" id="downloadBtn" onclick="downloadCurrentVersion()" title="WAV/OGG 파일 직접 다운로드">⬇ 다운로드</button>
+              </div>
+              <div id="hostedDownloadRow" class="row" style="display:none;">
+                <button class="primary grow" id="hostedDownloadBtn" onclick="downloadCurrentVersion()">⬇ WAV / OGG 파일 다운로드</button>
               </div>
               <div class="row" style="justify-content:space-between; margin-top:8px; flex-wrap:wrap;">
                 <span id="exportInfo" style="font-size:11.5px; color:var(--text-3);"></span>
-                <label class="check-row" style="font-size:11.5px;">
+                <label id="forceExportWrap" class="check-row" style="font-size:11.5px;">
                   <input id="forceExport" type="checkbox" /> 덮어쓰기
                 </label>
               </div>
@@ -2160,11 +2165,24 @@
       const lbl = document.getElementById("workerLabel");
       if (appState.worker_connected) {
         dot.className = "status-dot on";
-        lbl.textContent = "AI Worker 연결됨";
+        lbl.textContent = appState.hosted_mode ? "Modal GPU 연결됨" : "AI Worker 연결됨";
       } else {
         dot.className = "status-dot";
         lbl.textContent = "Worker 오프라인";
       }
+
+      const logoutBtn = document.getElementById("logoutBtn");
+      if (logoutBtn) logoutBtn.style.display = appState.auth_enabled ? "inline-flex" : "none";
+
+      const isHosted = !!appState.hosted_mode;
+      const cardTitle = document.getElementById("exportCardTitle");
+      if (cardTitle) cardTitle.textContent = isHosted ? "사운드 파일 다운로드" : "게임 폴더 내보내기";
+      const localRow = document.getElementById("localExportRow");
+      const hostedRow = document.getElementById("hostedDownloadRow");
+      const forceWrap = document.getElementById("forceExportWrap");
+      if (localRow) localRow.style.display = isHosted ? "none" : "flex";
+      if (hostedRow) hostedRow.style.display = isHosted ? "flex" : "none";
+      if (forceWrap) forceWrap.style.display = isHosted ? "none" : "inline-flex";
 
       const prefs = appState.preferences || {};
       const activeCount = (prefs.learned_rules || []).filter(r => r.enabled).length;
@@ -2520,12 +2538,14 @@
       }
 
       const expInfo = document.getElementById("exportInfo");
-      if (v.exports && v.exports.length > 0) {
+      if (appState && appState.hosted_mode) {
+        expInfo.textContent = "게임 규격(48kHz WAV / OGG) 파일을 브라우저로 바로 다운로드해 Unity에 넣으세요.";
+      } else if (v.exports && v.exports.length > 0) {
         expInfo.textContent = `배포 완료: ${v.exports[0].target_rel_path}`;
       } else {
         expInfo.textContent = v.review_status === "approved"
           ? "승인됨 — 바로 게임 폴더로 내보낼 수 있습니다."
-          : "먼저 버전을 승인해야 내보낼 수 있습니다.";
+          : "승인 후 게임 폴더로 내보내거나, 바로 파일로 다운로드할 수 있습니다.";
       }
 
       waveData = await api(`/api/versions/${encodeURIComponent(versionId)}/waveform?buckets=420`);
@@ -3201,6 +3221,26 @@
         await refreshState(currentVersionId);
       } catch (err) {
         showToast("워커 설정 오류: " + err.message, true);
+      }
+    }
+
+    function downloadCurrentVersion() {
+      if (!currentVersionId) return;
+      const a = document.createElement("a");
+      a.href = `/api/versions/${encodeURIComponent(currentVersionId)}/download`;
+      a.download = "";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      showToast(`파일 다운로드 시작: ${currentVersionId}`);
+    }
+
+    async function logoutStudio() {
+      try {
+        await api("/api/auth/logout", { method: "POST" });
+        window.location.href = "/";
+      } catch (err) {
+        showToast("로그아웃 실패: " + err.message, true);
       }
     }
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import io
 import json
@@ -511,3 +512,86 @@ def test_5_mcp_server_tools_end_to_end(tmp_path: Path) -> None:
             assert exported_file.is_file()
 
     asyncio.run(_run_mcp_flow())
+
+
+def test_6_hosted_mode_password_auth_download_and_modal_studio_syntax(tmp_path: Path) -> None:
+    # 1. Verify deploy/modal_studio.py is valid Python syntax with 2-tier architecture
+    modal_studio = Path("deploy/modal_studio.py")
+    assert modal_studio.is_file()
+    studio_src = modal_studio.read_text(encoding="utf-8")
+    ast.parse(studio_src)
+    assert "CueCraftGpuWorker" in studio_src
+    assert "_build_modal_gpu_client" in studio_src
+    assert "data_volume.commit" in studio_src
+
+    # 2. Verify hosted mode, team password cookie auth, download endpoint, and mutation hook
+    project_root = tmp_path / "HostedTeamStudio"
+    SoundForgeService.init_project(project_root, genre="Action RPG")
+    svc = SoundForgeService.open(project_root)
+    src_wav = tmp_path / "drop_click.wav"
+    src_wav.write_bytes(_tiny_valid_wav_bytes(freq_hz=880.0, duration_sec=0.4))
+    v1, _ = svc.ingest_audio(
+        src_wav, set_slug="ui_drop", asset_slug="ui_drop_01", preset_id="sfx_2d_ui"
+    )
+
+    commits: list[int] = []
+    with _make_worker_http_client() as worker_client:
+        web_app = create_web_app(
+            project_root,
+            worker_http_client=worker_client,
+            hosted_mode=True,
+            access_password="team-secret-123",
+            on_state_mutated=lambda: commits.append(1),
+        )
+        with TestClient(web_app) as client:
+            # Public healthz works without auth
+            r_hz = client.get("/api/healthz")
+            assert r_hz.status_code == 200
+            assert r_hz.json() == {"status": "ok", "hosted_mode": True, "auth_enabled": True}
+
+            # Unauthenticated browser gets login screen; API gets 401
+            r_login_page = client.get("/")
+            assert r_login_page.status_code == 200
+            assert "팀 로그인" in r_login_page.text
+            assert client.get("/api/state").status_code == 401
+            assert client.get(f"/api/versions/{v1.id}/download").status_code == 401
+
+            # Wrong password rejected
+            r_bad = client.post("/api/auth/login", json={"password": "wrong"})
+            assert r_bad.status_code == 401
+
+            # Correct password sets session cookie
+            r_ok = client.post("/api/auth/login", json={"password": "team-secret-123"})
+            assert r_ok.status_code == 200
+
+            # Authenticated UI & state report hosted_mode + auth_enabled
+            r_ui = client.get("/")
+            assert r_ui.status_code == 200
+            assert "CueCraft Studio" in r_ui.text
+            assert "downloadCurrentVersion" in r_ui.text
+            assert "logoutStudio" in r_ui.text
+
+            r_st = client.get("/api/state")
+            assert r_st.status_code == 200
+            assert r_st.json()["hosted_mode"] is True
+            assert r_st.json()["auth_enabled"] is True
+
+            # Browser attachment download serves valid WAV bytes
+            r_dl = client.get(f"/api/versions/{v1.id}/download")
+            assert r_dl.status_code == 200
+            assert "attachment;" in r_dl.headers.get("content-disposition", "")
+            assert r_dl.content[:4] == b"RIFF"
+
+            # Mutating request triggers persistence hook (Modal Volume commit)
+            assert len(commits) == 0
+            r_rev = client.post(
+                f"/api/versions/{v1.id}/review",
+                json={"approve": True, "note": "Hosted approved"},
+            )
+            assert r_rev.status_code == 200
+            assert len(commits) == 1
+
+            # Logout invalidates cookie cleanly
+            r_out = client.post("/api/auth/logout")
+            assert r_out.status_code == 200
+            assert client.get("/api/state").status_code == 401

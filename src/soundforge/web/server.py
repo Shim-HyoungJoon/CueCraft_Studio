@@ -7,16 +7,20 @@ all backed by the exact same SoundForgeService and SQLite WAL ledger used by MCP
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import math
+import os
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
 import httpx
 import numpy as np
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
 from soundforge.core.exporter import ExportError
@@ -30,6 +34,10 @@ from soundforge.providers.base import CommercialPolicyError
 from soundforge.providers.worker_client import WORKER_MODEL_CATALOG
 
 STATIC_DIR = Path(__file__).parent / "static"
+
+
+class LoginRequest(BaseModel):
+    password: str = ""
 
 
 class UpdateBibleRequest(BaseModel):
@@ -199,20 +207,179 @@ def _compute_waveform_peaks(audio_path: Path, buckets: int = 360) -> dict[str, A
     return {"duration_ms": duration_ms, "sample_rate": sr, "peaks": peaks}
 
 
+_AUTH_COOKIE_NAME = "cuecraft_auth"
+
+_LOGIN_HTML = """<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CueCraft Studio — 팀 로그인</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: grid; place-items: center;
+      background: #09090b; color: #f4f4f5;
+      font-family: "Pretendard Variable", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    .card {
+      width: min(380px, 92vw); padding: 28px; border-radius: 16px;
+      background: #111114; border: 1px solid rgba(255,255,255,0.1);
+      box-shadow: 0 24px 60px rgba(0,0,0,0.55);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+    .logo {
+      width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
+      background: linear-gradient(135deg, #f4f4f5 0%, #a5b4fc 100%); color: #09090b;
+    }
+    h1 { font-size: 16px; margin: 0; font-weight: 650; letter-spacing: -0.02em; }
+    p { font-size: 12.5px; color: #b8b8c2; margin: 0 0 18px; line-height: 1.5; }
+    input {
+      width: 100%; padding: 10px 12px; border-radius: 9px; font-size: 13.5px;
+      background: #18181c; color: #f4f4f5; border: 1px solid rgba(255,255,255,0.14);
+      outline: none; margin-bottom: 12px;
+    }
+    input:focus { border-color: rgba(129,140,248,0.75); }
+    button {
+      width: 100%; padding: 10px 14px; border-radius: 9px; font-size: 13px; font-weight: 600;
+      background: #f4f4f5; color: #09090b; border: none; cursor: pointer;
+    }
+    button:hover { background: #e4e4e7; }
+    #err { color: #fb7185; font-size: 12px; min-height: 18px; margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <form class="card" onsubmit="submitLogin(event)">
+    <div class="brand">
+      <div class="logo">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none"
+             stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+          <path d="M4 12v0M8 8v8M12 4v16M16 9v6M20 12v0"/>
+        </svg>
+      </div>
+      <h1>CueCraft Studio</h1>
+    </div>
+    <p>팀 전용 접속 비밀번호를 입력하면 AI 게임 사운드 스튜디오로 입장합니다.</p>
+    <input id="pw" type="password" placeholder="팀 비밀번호 입력" autofocus required />
+    <button type="submit">입장하기</button>
+    <div id="err"></div>
+  </form>
+  <script>
+    async function submitLogin(e) {
+      e.preventDefault();
+      const err = document.getElementById("err");
+      err.textContent = "";
+      const resp = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: document.getElementById("pw").value }),
+      });
+      if (resp.ok) { window.location.href = "/"; }
+      else { err.textContent = "비밀번호가 올바르지 않습니다."; }
+    }
+  </script>
+</body>
+</html>"""
+
+
+def _auth_token_for(password: str) -> str:
+    return hmac.new(
+        password.encode("utf-8"),
+        b"cuecraft-studio-session-v1",
+        hashlib.sha256,
+    ).hexdigest()
+
+
 def create_web_app(
     project_root: Path,
     *,
     worker_http_client: httpx.Client | None = None,
+    hosted_mode: bool | None = None,
+    access_password: str | None = None,
+    on_state_mutated: Callable[[], None] | None = None,
 ) -> FastAPI:
-    """Create the SoundForge Local Web Studio FastAPI application bound to project_root."""
+    """Create the CueCraft Studio FastAPI application bound to project_root."""
+    is_hosted = (
+        hosted_mode
+        if hosted_mode is not None
+        else os.environ.get("SOUNDFORGE_HOSTED_MODE", "").strip().lower() in ("1", "true", "yes")
+    )
+    effective_password = (
+        access_password
+        if access_password is not None
+        else os.environ.get("STUDIO_PASSWORD", "")
+    ).strip()
+    expected_token = _auth_token_for(effective_password) if effective_password else ""
+
     web_app = FastAPI(
         title="CueCraft Studio",
         version="0.1.0",
         description="CueCraft Studio — game audio creation, waveform & EQ editing, QA & export.",
     )
 
+    @web_app.middleware("http")
+    async def auth_and_persist_middleware(request: Request, call_next: Any) -> Response:
+        path = request.url.path
+        if effective_password and path not in ("/api/auth/login", "/api/healthz"):
+            cookie_val = request.cookies.get(_AUTH_COOKIE_NAME, "")
+            if not cookie_val or not hmac.compare_digest(cookie_val, expected_token):
+                if path.startswith("/api/"):
+                    return JSONResponse(
+                        status_code=401, content={"detail": "Authentication required."}
+                    )
+                return HTMLResponse(_LOGIN_HTML, status_code=200)
+
+        response = await call_next(request)
+        if (
+            on_state_mutated is not None
+            and request.method in ("POST", "PUT", "PATCH", "DELETE")
+            and not path.startswith("/api/auth/")
+            and response.status_code < 400
+        ):
+            try:
+                on_state_mutated()
+            except Exception:
+                pass
+        return response
+
     def _svc() -> SoundForgeService:
         return SoundForgeService.open(project_root)
+
+    @web_app.get("/api/healthz")
+    def healthz() -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "hosted_mode": is_hosted,
+            "auth_enabled": bool(effective_password),
+        }
+
+    @web_app.post("/api/auth/login")
+    def auth_login(req: LoginRequest, request: Request) -> JSONResponse:
+        if not effective_password:
+            return JSONResponse({"authenticated": True})
+        if not hmac.compare_digest(req.password, effective_password):
+            raise HTTPException(status_code=401, detail="Invalid password.")
+        resp = JSONResponse({"authenticated": True})
+        is_https = request.url.scheme == "https" or (
+            request.headers.get("x-forwarded-proto", "").lower() == "https"
+        )
+        resp.set_cookie(
+            key=_AUTH_COOKIE_NAME,
+            value=expected_token,
+            httponly=True,
+            samesite="lax",
+            secure=is_https,
+            max_age=60 * 60 * 24 * 14,
+            path="/",
+        )
+        return resp
+
+    @web_app.post("/api/auth/logout")
+    def auth_logout() -> JSONResponse:
+        resp = JSONResponse({"authenticated": False})
+        resp.delete_cookie(key=_AUTH_COOKIE_NAME, path="/")
+        return resp
 
     @web_app.get("/", response_class=HTMLResponse)
     def index() -> HTMLResponse:
@@ -239,6 +406,8 @@ def create_web_app(
 
         return {
             "project_root": str(svc.paths.root),
+            "hosted_mode": is_hosted,
+            "auth_enabled": bool(effective_password),
             "audio_bible": bible.model_dump(mode="json"),
             "config": config.model_dump(mode="json"),
             "budget": budget.model_dump(mode="json"),
@@ -473,6 +642,29 @@ def create_web_app(
         elif audio_path.suffix.lower() == ".mp3":
             media = "audio/mpeg"
         return FileResponse(audio_path, media_type=media, filename=audio_path.name)
+
+    @web_app.get("/api/versions/{version_id:path}/download")
+    def download_version_audio(version_id: str) -> FileResponse:
+        svc = _svc()
+        try:
+            ver = svc.store.get_version(version_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        audio_path = (svc.paths.agent_dir / ver.rel_path).resolve()
+        if not audio_path.is_file():
+            raise HTTPException(status_code=404, detail="Audio file missing in workspace.")
+        media = "audio/wav" if audio_path.suffix.lower() == ".wav" else "application/octet-stream"
+        if audio_path.suffix.lower() == ".ogg":
+            media = "audio/ogg"
+        elif audio_path.suffix.lower() == ".mp3":
+            media = "audio/mpeg"
+        safe_name = f"{ver.id.replace('@', '_')}{audio_path.suffix.lower()}"
+        return FileResponse(
+            audio_path,
+            media_type=media,
+            filename=safe_name,
+            content_disposition_type="attachment",
+        )
 
     @web_app.get("/api/versions/{version_id:path}/waveform")
     def get_waveform(version_id: str, buckets: int = 360) -> dict[str, Any]:

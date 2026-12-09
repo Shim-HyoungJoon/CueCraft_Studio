@@ -1,0 +1,528 @@
+"""Modal Integrated Website Deployment for CueCraft Studio (2-Tier CPU Web + On-Demand L4 GPU).
+
+Architecture (cost-optimized for Modal's $30/month free credit):
+  1. `web` (Lightweight CPU container, max_containers=1, scaledown=300s):
+     - Serves the CueCraft Studio Web UI, live waveform/3-band EQ, QA, preference learning,
+       browser WAV/OGG download, and optional team password lock (`STUDIO_PASSWORD`).
+     - Persists `.sound-agent/state.sqlite` & workspace on Modal Volume `cuecraft-studio-data`.
+     - Listening, trimming, EQ tweaking, and reviewing NEVER wake the GPU (~$0.01/hr active).
+  2. `CueCraftGpuWorker` (On-demand NVIDIA L4 GPU, scaledown=90s):
+     - Wakes ONLY when a teammate generates SFX/BGM:
+       * SFX / Ambience : stabilityai/stable-audio-open-small
+       * BGM / Loops    : ace-step/ACE-Step-1.5 (MIT)
+       * Texture Embed  : laion/clap-htsat-unfused (512D)
+     - Model weights cached permanently on Modal Volume `cuecraft-model-cache`.
+
+Deploy once (3 commands):
+    pip install modal
+    modal setup
+    modal secret create cuecraft-secrets HF_TOKEN=hf_xxx GEMINI_API_KEY=AIza_xxx \
+      STUDIO_PASSWORD=team_pw
+    modal deploy deploy/modal_studio.py
+"""
+
+from __future__ import annotations
+
+import base64
+import gc
+import io
+import json
+import math
+import os
+import random
+import sys
+import tempfile
+import types
+from pathlib import Path
+from typing import Any
+
+import modal
+
+APP_NAME = "cuecraft-studio"
+SECRET_NAME = os.environ.get("CUECRAFT_MODAL_SECRET", "cuecraft-secrets")
+GPU_TYPE = os.environ.get("SOUNDFORGE_MODAL_GPU", "L4")
+CACHE_MOUNT = "/cache"
+DATA_MOUNT = "/data"
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+app = modal.App(APP_NAME)
+model_volume = modal.Volume.from_name("cuecraft-model-cache", create_if_missing=True)
+data_volume = modal.Volume.from_name("cuecraft-studio-data", create_if_missing=True)
+
+web_image = (
+    modal.Image.debian_slim(python_version="3.11")
+    .apt_install("ffmpeg", "libsndfile1")
+    .pip_install(
+        "fastapi>=0.115.0",
+        "uvicorn>=0.30.0",
+        "python-multipart>=0.0.9",
+        "httpx>=0.27.0",
+        "numpy>=1.26.0",
+        "pydantic>=2.7.0",
+        "pyyaml>=6.0.1",
+        "scipy>=1.13.0",
+        "soundfile>=0.12.1",
+        "pyloudnorm>=0.1.1",
+        "rich>=13.7.0",
+        "typer>=0.12.0",
+    )
+    .env(
+        {
+            "PYTHONPATH": "/app/src",
+            "SOUNDFORGE_HOSTED_MODE": "1",
+            "SOUNDFORGE_SQLITE_JOURNAL_MODE": "DELETE",
+            "SOUNDFORGE_HOME": f"{DATA_MOUNT}/home",
+        }
+    )
+    .add_local_dir(str(REPO_ROOT / "src"), remote_path="/app/src")
+)
+
+gpu_image = (
+    modal.Image.debian_slim(python_version="3.11")
+    .apt_install("ffmpeg", "git", "libsndfile1")
+    .pip_install(
+        "numpy>=1.26.0",
+        "soundfile>=0.12.1",
+        "scipy>=1.13.0",
+        "torch>=2.5.0",
+        "torchaudio>=2.5.0",
+        "torchcodec>=0.2.0",
+        "einops>=0.8.0",
+        "einops-exts>=0.0.4",
+        "transformers>=4.46.0",
+        "diffusers>=0.32.0",
+        "accelerate>=1.0.0",
+        "safetensors>=0.4.5",
+        "huggingface-hub>=0.25.0",
+        "alias-free-torch>=0.0.6",
+        "vector-quantize-pytorch>=1.20.0",
+        "local-attention>=1.9.0",
+        "x-transformers>=1.42.0",
+        "ema-pytorch>=0.5.0",
+        "sentencepiece>=0.2.0",
+        "protobuf>=4.25.0",
+        "tqdm>=4.66.0",
+        "torchdiffeq>=0.2.4",
+        "torchsde>=0.2.6",
+        "loguru>=0.7.3",
+        "diskcache>=5.6.3",
+        "numba>=0.60.0",
+        "matplotlib>=3.8.0",
+        "soxr>=0.5.0",
+        "librosa>=0.10.2",
+        "toml>=0.10.2",
+        "pyyaml>=6.0.1",
+    )
+    .run_commands(
+        "pip install --no-deps k-diffusion stable-audio-tools",
+        "git clone --depth 1 https://github.com/ace-step/ACE-Step-1.5.git /opt/ACE-Step-1.5",
+        "pip install --no-deps -e /opt/ACE-Step-1.5 || true",
+    )
+    .env(
+        {
+            "HF_HOME": f"{CACHE_MOUNT}/huggingface",
+            "ACESTEP_PROJECT_ROOT": f"{CACHE_MOUNT}/acestep",
+            "ACESTEP_CHECKPOINT_DIR": f"{CACHE_MOUNT}/acestep/checkpoints",
+        }
+    )
+)
+
+
+@app.cls(
+    image=gpu_image,
+    gpu=GPU_TYPE,
+    scaledown_window=90,
+    timeout=600,
+    volumes={CACHE_MOUNT: model_volume},
+    secrets=[modal.Secret.from_name(SECRET_NAME)],
+)
+class CueCraftGpuWorker:
+    """On-demand NVIDIA GPU worker invoked exclusively during SFX/BGM generation & CLAP embed."""
+
+    @modal.enter()
+    def startup(self) -> None:
+        self.sfx_model = None
+        self.sfx_config = None
+        self.ace_dit = None
+        self.ace_llm = None
+        self.clap_model = None
+        self.clap_processor = None
+        if "k_diffusion" not in sys.modules:
+            sys.modules["k_diffusion"] = types.ModuleType("k_diffusion")
+
+    @modal.method()
+    def generate_sfx(
+        self,
+        prompt: str,
+        duration_sec: float = 1.5,
+        seed: int | None = None,
+    ) -> dict[str, Any]:
+        import numpy as np
+        import soundfile as sf
+        import torch
+        from einops import rearrange
+        from huggingface_hub import login
+        from stable_audio_tools import get_pretrained_model
+        from stable_audio_tools.inference.generation import generate_diffusion_cond
+
+        if self.ace_dit is not None or self.ace_llm is not None:
+            self.ace_dit = None
+            self.ace_llm = None
+            gc.collect()
+            torch.cuda.empty_cache()
+
+        hf_token = os.environ.get("HF_TOKEN", "").strip()
+        if hf_token:
+            login(token=hf_token, add_to_git_credential=False)
+
+        if self.sfx_model is None:
+            model, cfg = get_pretrained_model("stabilityai/stable-audio-open-small")
+            self.sfx_model = model.to("cuda").eval()
+            self.sfx_config = cfg
+            model_volume.commit()
+
+        actual_seed = seed if seed is not None else random.randint(1, 2_000_000_000)
+        dur = max(0.5, min(float(duration_sec), 11.0))
+        sr = int(self.sfx_config["sample_rate"])
+        sample_size = int(self.sfx_config["sample_size"])
+
+        with torch.inference_mode():
+            sampled = generate_diffusion_cond(
+                self.sfx_model,
+                steps=8,
+                cfg_scale=1.0,
+                conditioning=[{"prompt": prompt, "seconds_total": dur}],
+                sample_size=sample_size,
+                sampler_type="pingpong",
+                seed=actual_seed,
+                device="cuda",
+                return_latents=True,
+            )
+            pre = self.sfx_model.pretransform
+            ratio = int(getattr(pre, "downsampling_ratio", 2048))
+            needed = min(sampled.shape[-1], max(8, int(math.ceil((dur * sr) / ratio)) + 4))
+            sliced = sampled[:, :, :needed].to(next(pre.parameters()).dtype)
+            output = pre.decode(sliced)
+
+        audio = rearrange(output, "b d n -> (b n) d").to(torch.float32).cpu().numpy()
+        audio = audio[: min(audio.shape[0], int(round(dur * sr))), :]
+        peak = float(np.max(np.abs(audio))) if audio.size > 0 else 0.0
+        ceiling = 10.0 ** (-1.0 / 20.0)
+        if peak > ceiling:
+            audio = (audio / peak) * ceiling
+        audio = np.clip(audio, -1.0, 1.0)
+
+        buf = io.BytesIO()
+        sf.write(buf, audio, sr, format="WAV", subtype="PCM_16")
+        dur_ms = int(round((audio.shape[0] / sr) * 1000.0))
+        torch.cuda.empty_cache()
+        return {
+            "wav_bytes": buf.getvalue(),
+            "seed": actual_seed,
+            "duration_ms": dur_ms,
+            "model_id": "stabilityai/stable-audio-open-small",
+            "license_id": "stability-community-1m",
+            "cost_usd": "0.0",
+        }
+
+    @modal.method()
+    def generate_bgm(
+        self,
+        prompt: str,
+        duration_sec: float = 24.0,
+        bpm: int | None = None,
+        instrumental: bool = True,
+        seed: int | None = None,
+        lyrics: str = "",
+    ) -> dict[str, Any]:
+        import soundfile as sf
+        import torch
+
+        if "/opt/ACE-Step-1.5" not in sys.path:
+            sys.path.insert(0, "/opt/ACE-Step-1.5")
+        from acestep.handler import AceStepHandler
+        from acestep.inference import GenerationConfig, GenerationParams, generate_music
+        from acestep.llm_inference import LLMHandler
+
+        if self.sfx_model is not None:
+            del self.sfx_model
+            self.sfx_model = None
+            gc.collect()
+            torch.cuda.empty_cache()
+
+        project_root = os.environ["ACESTEP_PROJECT_ROOT"]
+        ckpt_dir = os.environ["ACESTEP_CHECKPOINT_DIR"]
+        Path(ckpt_dir).mkdir(parents=True, exist_ok=True)
+
+        if self.ace_dit is None:
+            dit = AceStepHandler()
+            dit.initialize_service(
+                project_root=project_root,
+                config_path="acestep-v15-turbo",
+                device="cuda",
+            )
+            self.ace_dit = dit
+        if self.ace_llm is None:
+            llm = LLMHandler()
+            llm.initialize(
+                checkpoint_dir=ckpt_dir,
+                lm_model_path="acestep-5Hz-lm-0.6B",
+                backend="pt",
+                device="cuda",
+            )
+            self.ace_llm = llm
+            model_volume.commit()
+
+        actual_seed = seed if seed is not None else random.randint(1, 2_000_000_000)
+        dur = max(5.0, min(float(duration_sec), 300.0))
+        params = GenerationParams(
+            caption=prompt,
+            lyrics="[Instrumental]" if instrumental else (lyrics or "[Instrumental]"),
+            bpm=bpm,
+            duration=int(round(dur)),
+            seed=actual_seed,
+        )
+        gen_cfg = GenerationConfig(batch_size=1, audio_format="wav")
+
+        with tempfile.TemporaryDirectory(prefix="modal_acestep_") as td:
+            result = generate_music(
+                dit_handler=self.ace_dit,
+                llm_handler=self.ace_llm,
+                params=params,
+                config=gen_cfg,
+                save_dir=td,
+            )
+            if not getattr(result, "success", False) or not getattr(result, "audios", None):
+                raise RuntimeError(f"ACE-Step 1.5 failed: {getattr(result, 'error', 'unknown')}")
+            audio_path = Path(result.audios[0]["path"])
+            wav_bytes = audio_path.read_bytes()
+            info = sf.info(str(audio_path))
+            torch.cuda.empty_cache()
+            return {
+                "wav_bytes": wav_bytes,
+                "seed": actual_seed,
+                "duration_ms": int(round(info.duration * 1000.0)),
+                "model_id": "ace-step/ACE-Step-1.5",
+                "license_id": "MIT",
+                "cost_usd": "0.0",
+            }
+
+    @modal.method()
+    def embed_audio(self, wav_bytes: bytes, prompt: str | None = None) -> dict[str, Any]:
+        import numpy as np
+        import soundfile as sf
+        import torch
+        from scipy import signal
+        from transformers import ClapModel, ClapProcessor
+
+        samples, sr = sf.read(io.BytesIO(wav_bytes), dtype="float32", always_2d=True)
+        mono = np.mean(samples, axis=1).astype(np.float32)
+        target_sr = 48000
+        if sr != target_sr and mono.size > 0:
+            new_len = max(1, int(round(mono.shape[0] * (target_sr / float(sr)))))
+            mono = signal.resample(mono, new_len).astype(np.float32)
+
+        clap_id = os.environ.get("SOUNDFORGE_CLAP_MODEL", "laion/clap-htsat-unfused")
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        if self.clap_model is None or self.clap_processor is None:
+            self.clap_processor = ClapProcessor.from_pretrained(clap_id)
+            self.clap_model = ClapModel.from_pretrained(clap_id).to(device).eval()
+            model_volume.commit()
+
+        def _l2(vec: np.ndarray) -> np.ndarray:
+            arr = np.asarray(vec, dtype=np.float32).reshape(-1)
+            norm = float(np.linalg.norm(arr))
+            return arr / norm if norm > 1e-12 else arr
+
+        with torch.inference_mode():
+            a_inputs = self.clap_processor(
+                audios=mono, sampling_rate=target_sr, return_tensors="pt"
+            )
+            a_inputs = {k: v.to(device) for k, v in a_inputs.items()}
+            a_feat = self.clap_model.get_audio_features(**a_inputs)
+            audio_vec = _l2(a_feat[0].detach().cpu().numpy())
+
+            text_align: float | None = None
+            if prompt and prompt.strip():
+                t_inputs = self.clap_processor(
+                    text=[prompt.strip()], return_tensors="pt", padding=True
+                )
+                t_inputs = {k: v.to(device) for k, v in t_inputs.items()}
+                t_feat = self.clap_model.get_text_features(**t_inputs)
+                text_vec = _l2(t_feat[0].detach().cpu().numpy())
+                text_align = round(float(np.dot(audio_vec, text_vec)), 4)
+
+        return {
+            "model_key": "clap_htsat_512d",
+            "dim": int(audio_vec.size),
+            "audio_embedding": [round(float(x), 6) for x in audio_vec],
+            "text_alignment": text_align,
+        }
+
+
+def _build_modal_gpu_client(gpu_worker: Any) -> Any:
+    """In-process httpx.Client that dispatches worker HTTP calls directly to Modal GPU `.remote()`.
+
+    Critically, `GET /health` and `GET /capabilities` respond immediately on CPU without waking
+    the L4 GPU container, so browsing/listening/EQ editing costs zero GPU credits.
+    """
+    import httpx
+
+    class _ModalGpuTransport(httpx.BaseTransport):
+        def handle_request(self, request: httpx.Request) -> httpx.Response:
+            path = request.url.path
+            if request.method == "GET" and path == "/health":
+                return httpx.Response(
+                    200,
+                    json={
+                        "status": "ok",
+                        "gpu": f"NVIDIA {GPU_TYPE} (Modal On-Demand)",
+                        "capabilities": ["generate_sfx", "generate_bgm", "embed_audio"],
+                        "sfx_models": ["stable_audio_open_small"],
+                        "bgm_models": ["ace_step_1_5"],
+                        "ready_sfx_models": ["stable_audio_open_small"],
+                        "ready_bgm_models": ["ace_step_1_5"],
+                        "embedding_models": ["clap_htsat_512d"],
+                    },
+                    request=request,
+                )
+
+            if request.method == "GET" and path == "/capabilities":
+                return httpx.Response(
+                    200,
+                    json={
+                        "stable_audio_open_small": {
+                            "provider_id": "remote_worker",
+                            "model_id": "stabilityai/stable-audio-open-small",
+                            "modalities": ["sfx", "ambience"],
+                            "max_duration_sec": 11.0,
+                            "license_id": "stability-community-1m",
+                            "commercial_cleared": True,
+                        },
+                        "ace_step_1_5": {
+                            "provider_id": "remote_worker",
+                            "model_id": "ace-step/ACE-Step-1.5",
+                            "modalities": ["bgm", "ambience"],
+                            "max_duration_sec": 300.0,
+                            "license_id": "MIT",
+                            "commercial_cleared": True,
+                        },
+                    },
+                    request=request,
+                )
+
+            try:
+                payload = json.loads(request.content.decode("utf-8")) if request.content else {}
+            except Exception as exc:
+                return httpx.Response(
+                    400, json={"detail": f"Invalid JSON payload: {exc}"}, request=request
+                )
+
+            try:
+                if request.method == "POST" and path == "/generate/sfx":
+                    out = gpu_worker.generate_sfx.remote(
+                        prompt=str(payload.get("prompt") or ""),
+                        duration_sec=float(payload.get("duration_sec") or 1.5),
+                        seed=payload.get("seed"),
+                    )
+                    return httpx.Response(
+                        200,
+                        content=out["wav_bytes"],
+                        headers={
+                            "Content-Type": "audio/wav",
+                            "X-SoundForge-Model-Id": str(out["model_id"]),
+                            "X-SoundForge-License-Id": str(out["license_id"]),
+                            "X-SoundForge-Seed": str(out["seed"]),
+                            "X-SoundForge-Duration-Ms": str(out["duration_ms"]),
+                            "X-SoundForge-Cost-Usd": str(out.get("cost_usd", "0.0")),
+                        },
+                        request=request,
+                    )
+
+                if request.method == "POST" and path == "/generate/bgm":
+                    out = gpu_worker.generate_bgm.remote(
+                        prompt=str(payload.get("prompt") or ""),
+                        duration_sec=float(payload.get("duration_sec") or 24.0),
+                        bpm=payload.get("bpm"),
+                        instrumental=bool(payload.get("instrumental", True)),
+                        seed=payload.get("seed"),
+                        lyrics=str(payload.get("lyrics") or ""),
+                    )
+                    return httpx.Response(
+                        200,
+                        content=out["wav_bytes"],
+                        headers={
+                            "Content-Type": "audio/wav",
+                            "X-SoundForge-Model-Id": str(out["model_id"]),
+                            "X-SoundForge-License-Id": str(out["license_id"]),
+                            "X-SoundForge-Seed": str(out["seed"]),
+                            "X-SoundForge-Duration-Ms": str(out["duration_ms"]),
+                            "X-SoundForge-Cost-Usd": str(out.get("cost_usd", "0.0")),
+                        },
+                        request=request,
+                    )
+
+                if request.method == "POST" and path == "/embed/audio":
+                    wav_bytes = base64.b64decode(str(payload["audio_b64"]).encode("ascii"))
+                    out = gpu_worker.embed_audio.remote(wav_bytes, prompt=payload.get("prompt"))
+                    return httpx.Response(200, json=out, request=request)
+
+                return httpx.Response(
+                    404, json={"detail": f"Unknown path: {path}"}, request=request
+                )
+            except Exception as exc:
+                return httpx.Response(
+                    500,
+                    json={"detail": f"Modal GPU error ({type(exc).__name__}): {exc}"},
+                    request=request,
+                )
+
+    return httpx.Client(transport=_ModalGpuTransport(), base_url="http://modal-gpu.internal")
+
+
+@app.function(
+    image=web_image,
+    cpu=1.0,
+    memory=1024,
+    max_containers=1,
+    scaledown_window=300,
+    timeout=600,
+    volumes={DATA_MOUNT: data_volume},
+    secrets=[modal.Secret.from_name(SECRET_NAME)],
+)
+@modal.concurrent(max_inputs=32)
+@modal.asgi_app()
+def web():
+    """CueCraft Studio HTTPS website entrypoint (CPU-hosted UI + on-demand Modal L4 GPU)."""
+    data_volume.reload()
+
+    project_root = Path(DATA_MOUNT) / "project"
+    project_root.mkdir(parents=True, exist_ok=True)
+    Path(os.environ["SOUNDFORGE_HOME"]).mkdir(parents=True, exist_ok=True)
+
+    from soundforge.core.service import SoundForgeService
+    from soundforge.web.server import create_web_app
+
+    if not (project_root / ".sound-agent" / "state.sqlite").is_file():
+        SoundForgeService.init_project(
+            project_root,
+            project_name="CueCraft Team Studio",
+            default_preset="unity_3d_sfx",
+        )
+
+    svc = SoundForgeService.open(project_root)
+    svc.update_worker_config(
+        mode="remote",
+        worker_url="http://modal-gpu.internal",
+        sfx_provider="stable_audio_open_small",
+        bgm_provider="ace_step_1_5",
+    )
+    data_volume.commit()
+
+    gpu_client = _build_modal_gpu_client(CueCraftGpuWorker())
+    return create_web_app(
+        project_root,
+        worker_http_client=gpu_client,
+        hosted_mode=True,
+        on_state_mutated=data_volume.commit,
+    )

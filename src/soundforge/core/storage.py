@@ -276,7 +276,10 @@ class StateStore:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(self.db_path), timeout=10.0)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL;")
+        journal_mode = os.environ.get("SOUNDFORGE_SQLITE_JOURNAL_MODE", "WAL").strip().upper()
+        if journal_mode not in ("WAL", "DELETE", "TRUNCATE", "PERSIST", "MEMORY"):
+            journal_mode = "WAL"
+        conn.execute(f"PRAGMA journal_mode={journal_mode};")
         conn.execute("PRAGMA foreign_keys=ON;")
         conn.execute("PRAGMA busy_timeout=5000;")
         try:
@@ -1075,7 +1078,10 @@ class StateStore:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(self.db_path), timeout=10.0, isolation_level=None)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL;")
+        journal_mode = os.environ.get("SOUNDFORGE_SQLITE_JOURNAL_MODE", "WAL").strip().upper()
+        if journal_mode not in ("WAL", "DELETE", "TRUNCATE", "PERSIST", "MEMORY"):
+            journal_mode = "WAL"
+        conn.execute(f"PRAGMA journal_mode={journal_mode};")
         conn.execute("PRAGMA foreign_keys=ON;")
         conn.execute("PRAGMA busy_timeout=5000;")
         try:
