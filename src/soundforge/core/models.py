@@ -149,6 +149,7 @@ class SetRecord(BaseModel):
 
     id: str
     slug: str
+    display_name: str = ""
     description: str = ""
     created_at: str
 
@@ -172,6 +173,7 @@ class VersionRecord(BaseModel):
     parent_version_id: str | None = None
     seq_num: int
     kind: VersionKind
+    display_name: str = ""
     rel_path: str
     sha256: str
     codec: str

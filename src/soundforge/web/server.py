@@ -55,6 +55,10 @@ class RenameProjectRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=60)
 
 
+class RenameDisplayNameRequest(BaseModel):
+    display_name: str = Field(..., min_length=1, max_length=100)
+
+
 class UpdateBibleRequest(BaseModel):
     genre: str | None = None
     tone_keywords: list[str] | None = None
@@ -1067,10 +1071,12 @@ def create_web_app(
             with tempfile.TemporaryDirectory(prefix="sf_upload_") as td:
                 tmp_file = Path(td) / f"upload{suffix}"
                 tmp_file.write_bytes(data)
+                orig_stem = Path(file.filename or "").stem.strip()
                 ver, qa = _svc().ingest_audio(
                     tmp_file,
                     set_slug=set_slug,
                     asset_slug=asset_slug,
+                    display_name=orig_stem or asset_slug,
                     preset_id=preset_id or None,
                 )
             return {
@@ -1199,12 +1205,30 @@ def create_web_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @web_app.patch("/api/versions/{version_id:path}")
+    def rename_version(version_id: str, req: RenameDisplayNameRequest) -> dict[str, Any]:
+        try:
+            return {"version": _svc().rename_version(version_id, req.display_name)}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @web_app.delete("/api/versions/{version_id:path}")
     def delete_version(version_id: str) -> dict[str, Any]:
         try:
             return _svc().delete_version(version_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @web_app.patch("/api/sets/{set_slug:path}")
+    def rename_set(set_slug: str, req: RenameDisplayNameRequest) -> dict[str, Any]:
+        try:
+            return {"set": _svc().rename_set(set_slug, req.display_name)}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @web_app.delete("/api/sets/{set_slug:path}")
     def delete_set(set_slug: str) -> dict[str, Any]:

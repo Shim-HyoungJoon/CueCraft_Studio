@@ -49,10 +49,11 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 );
 
 CREATE TABLE IF NOT EXISTS sets (
-    id          TEXT PRIMARY KEY,
-    slug        TEXT NOT NULL UNIQUE,
-    description TEXT NOT NULL DEFAULT '',
-    created_at  TEXT NOT NULL
+    id           TEXT PRIMARY KEY,
+    slug         TEXT NOT NULL UNIQUE,
+    display_name TEXT NOT NULL DEFAULT '',
+    description  TEXT NOT NULL DEFAULT '',
+    created_at   TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS assets (
@@ -70,6 +71,7 @@ CREATE TABLE IF NOT EXISTS versions (
     parent_version_id   TEXT REFERENCES versions(id),
     seq_num             INTEGER NOT NULL,
     kind                TEXT NOT NULL CHECK (kind IN ('raw', 'derived')),
+    display_name        TEXT NOT NULL DEFAULT '',
     rel_path            TEXT NOT NULL,
     sha256              TEXT NOT NULL,
     codec               TEXT NOT NULL,
@@ -312,6 +314,14 @@ class StateStore:
             if "spectrogram_rel_path" not in qa_cols:
                 conn.execute("ALTER TABLE qa_reports ADD COLUMN spectrogram_rel_path TEXT")
 
+            set_cols = {
+                row["name"] for row in conn.execute("PRAGMA table_info(sets)").fetchall()
+            }
+            if "display_name" not in set_cols:
+                conn.execute(
+                    "ALTER TABLE sets ADD COLUMN display_name TEXT NOT NULL DEFAULT ''"
+                )
+
             ver_cols = {
                 row["name"] for row in conn.execute("PRAGMA table_info(versions)").fetchall()
             }
@@ -320,6 +330,10 @@ class StateStore:
             if "sound_category" not in ver_cols:
                 conn.execute(
                     "ALTER TABLE versions ADD COLUMN sound_category TEXT NOT NULL DEFAULT 'general'"
+                )
+            if "display_name" not in ver_cols:
+                conn.execute(
+                    "ALTER TABLE versions ADD COLUMN display_name TEXT NOT NULL DEFAULT ''"
                 )
 
             rev_cols = {
@@ -343,22 +357,55 @@ class StateStore:
 
     # ---- Sets & Assets ----
 
-    def get_or_create_set(self, slug: str, description: str = "") -> SetRecord:
+    def get_or_create_set(
+        self, slug: str, description: str = "", display_name: str = ""
+    ) -> SetRecord:
+        clean_display = " ".join(display_name.strip().split())[:100]
         with self._connect() as conn:
             row = conn.execute("SELECT * FROM sets WHERE slug = ?", (slug,)).fetchone()
             if row is not None:
-                return SetRecord(**dict(row))
+                rec = SetRecord(**dict(row))
+                if clean_display and not rec.display_name:
+                    conn.execute(
+                        "UPDATE sets SET display_name = ? WHERE id = ?",
+                        (clean_display, rec.id),
+                    )
+                    rec = rec.model_copy(update={"display_name": clean_display})
+                return rec
             record = SetRecord(
                 id=_new_id("set"),
                 slug=slug,
+                display_name=clean_display,
                 description=description,
                 created_at=utc_now_iso(),
             )
             conn.execute(
-                "INSERT INTO sets (id, slug, description, created_at) VALUES (?, ?, ?, ?)",
-                (record.id, record.slug, record.description, record.created_at),
+                """
+                INSERT INTO sets (id, slug, display_name, description, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    record.id,
+                    record.slug,
+                    record.display_name,
+                    record.description,
+                    record.created_at,
+                ),
             )
             return record
+
+    def rename_set(self, slug: str, display_name: str) -> SetRecord:
+        clean = " ".join(display_name.strip().split())[:100]
+        if not clean:
+            raise ValueError("이름을 입력해주세요.")
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM sets WHERE slug = ?", (slug,)).fetchone()
+            if row is None:
+                raise KeyError(f"Set '{slug}' not found.")
+            conn.execute("UPDATE sets SET display_name = ? WHERE id = ?", (clean, row["id"]))
+            updated = conn.execute("SELECT * FROM sets WHERE id = ?", (row["id"],)).fetchone()
+            assert updated is not None
+            return SetRecord(**dict(updated))
 
     def get_or_create_asset(
         self,
@@ -421,6 +468,7 @@ class StateStore:
             parent_version_id=row["parent_version_id"],
             seq_num=row["seq_num"],
             kind=row["kind"],
+            display_name=(row["display_name"] or "") if "display_name" in keys else "",
             rel_path=row["rel_path"],
             sha256=row["sha256"],
             codec=row["codec"],
@@ -468,7 +516,7 @@ class StateStore:
             conn.execute(
                 """
                 INSERT INTO versions (
-                    id, asset_id, parent_version_id, seq_num, kind, rel_path, sha256,
+                    id, asset_id, parent_version_id, seq_num, kind, display_name, rel_path, sha256,
                     codec, channels, sample_rate, bit_depth, duration_ms,
                     preset_id, preset_revision, bible_revision, prompt,
                     provider_id, model_id, license_id, commercial_cleared,
@@ -476,7 +524,7 @@ class StateStore:
                     candidate_group_id, sound_category,
                     review_status, review_note, reviewed_at, created_at
                 ) VALUES (
-                    ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?, ?,
                     ?, ?, ?, ?, ?,
                     ?, ?, ?, ?,
                     ?, ?, ?, ?,
@@ -491,6 +539,7 @@ class StateStore:
                     enforced.parent_version_id,
                     enforced.seq_num,
                     enforced.kind,
+                    enforced.display_name or "",
                     enforced.rel_path,
                     enforced.sha256,
                     enforced.codec,
@@ -518,6 +567,22 @@ class StateStore:
                 ),
             )
         return enforced
+
+    def rename_version(self, version_id: str, display_name: str) -> VersionRecord:
+        clean = " ".join(display_name.strip().split())[:100]
+        if not clean:
+            raise ValueError("이름을 입력해주세요.")
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM versions WHERE id = ?", (version_id,)).fetchone()
+            if row is None:
+                raise KeyError(f"Version '{version_id}' not found.")
+            conn.execute(
+                "UPDATE versions SET display_name = ? WHERE id = ?",
+                (clean, version_id),
+            )
+            updated = conn.execute("SELECT * FROM versions WHERE id = ?", (version_id,)).fetchone()
+            assert updated is not None
+            return self._row_to_version(updated)
 
     def get_version(self, version_id: str) -> VersionRecord:
         with self._connect() as conn:

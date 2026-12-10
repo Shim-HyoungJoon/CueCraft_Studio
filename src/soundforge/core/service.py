@@ -519,6 +519,8 @@ class SoundForgeService:
         set_slug: str,
         asset_slug: str,
         set_description: str = "",
+        set_display_name: str = "",
+        display_name: str = "",
         role: str | None = None,
         preset_id: str | None = None,
         default_rel_path: str | None = None,
@@ -559,7 +561,11 @@ class SoundForgeService:
             default_rel_path or f"{preset.default_subdir}/{asset_slug}.{preset.format}"
         )
 
-        sound_set = self.store.get_or_create_set(set_slug, description=set_description)
+        sound_set = self.store.get_or_create_set(
+            set_slug,
+            description=set_description,
+            display_name=set_display_name,
+        )
         asset = self.store.get_or_create_asset(
             set_id=sound_set.id,
             slug=asset_slug,
@@ -593,6 +599,7 @@ class SoundForgeService:
             parent_version_id=None,
             seq_num=seq_num,
             kind="raw",
+            display_name=" ".join(display_name.strip().split())[:100],
             rel_path=dest_rel.as_posix(),
             sha256=file_sha,
             codec=probe.codec if probe else "unknown",
@@ -665,6 +672,8 @@ class SoundForgeService:
         self,
         version_id: str,
         options: ProcessOptions,
+        *,
+        display_name: str = "",
     ) -> tuple[VersionRecord, QAReport]:
         """Create a non-destructive derived child version with DSP edits + verified QA."""
         parent = self.store.get_version(version_id)
@@ -700,12 +709,21 @@ class SoundForgeService:
             inherited_clipping_warning=inherited_clipping,
         )
 
+        eff_display = " ".join(display_name.strip().split())[:100]
+        if not eff_display and parent.display_name:
+            base_lbl = parent.display_name
+            for sep in (" · 게임규격", " (수정"):
+                if sep in base_lbl:
+                    base_lbl = base_lbl.split(sep, 1)[0].strip()
+            eff_display = f"{base_lbl} (수정 v{seq_num})"[:100]
+
         derived_version = VersionRecord(
             id=new_version_id,
             asset_id=asset.id,
             parent_version_id=parent.id,
             seq_num=seq_num,
             kind="derived",
+            display_name=eff_display,
             rel_path=dest_rel.as_posix(),
             sha256=file_sha,
             codec=probe.codec if probe else "unknown",
@@ -745,6 +763,16 @@ class SoundForgeService:
                 pass
         self.store.write_manifest_snapshot(self.paths.manifest)
         return stored_ver, qa_report
+
+    def rename_set(self, set_slug: str, display_name: str) -> dict[str, Any]:
+        rec = self.store.rename_set(set_slug, display_name)
+        self.store.write_manifest_snapshot(self.paths.manifest)
+        return rec.model_dump(mode="json")
+
+    def rename_version(self, version_id: str, display_name: str) -> dict[str, Any]:
+        rec = self.store.rename_version(version_id, display_name)
+        self.store.write_manifest_snapshot(self.paths.manifest)
+        return rec.model_dump(mode="json")
 
     def list_versions(
         self,
@@ -1079,10 +1107,12 @@ class SoundForgeService:
             has_learned_ranker=has_ranker,
         )
 
+        user_display = " ".join(prompt.strip().split())[:80]
         if route["job_kind"] == "bgm":
             quote = self.estimate_bgm(
                 prompt=route["enriched_prompt"],
                 set_slug=route["set_slug"],
+                display_name=user_display,
                 count=max(1, min(5, count)),
                 duration_sec=route["duration_sec"],
                 bpm=route["bpm"],
@@ -1097,6 +1127,7 @@ class SoundForgeService:
             quote = self.estimate_sfx(
                 prompt=route["enriched_prompt"],
                 set_slug=route["set_slug"],
+                display_name=user_display,
                 count=max(1, min(10, count)),
                 duration_sec=route["duration_sec"],
                 preset_id=route["preset_id"],
@@ -1113,6 +1144,7 @@ class SoundForgeService:
         *,
         prompt: str,
         set_slug: str | None = None,
+        display_name: str = "",
         count: int = 3,
         duration_sec: float = 1.5,
         preset_id: str | None = None,
@@ -1127,6 +1159,7 @@ class SoundForgeService:
             self,
             prompt=prompt,
             set_slug=set_slug,
+            display_name=display_name,
             count=count,
             duration_sec=duration_sec,
             preset_id=preset_id,
@@ -1167,6 +1200,7 @@ class SoundForgeService:
         *,
         prompt: str,
         set_slug: str | None = None,
+        display_name: str = "",
         count: int = 1,
         duration_sec: float = 16.0,
         bpm: int | None = None,
@@ -1182,6 +1216,7 @@ class SoundForgeService:
             self,
             prompt=prompt,
             set_slug=set_slug,
+            display_name=display_name,
             count=count,
             duration_sec=duration_sec,
             bpm=bpm,

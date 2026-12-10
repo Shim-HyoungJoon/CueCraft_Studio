@@ -303,10 +303,10 @@
       border: 2px solid var(--bg);
     }
 
-    /* App Layout */
+    /* App Layout (Antigravity-style Resizable Sidebar) */
     .shell {
       display: grid;
-      grid-template-columns: 268px 1fr;
+      grid-template-columns: var(--sidebar-w, 340px) 6px 1fr;
       flex: 1;
       min-height: 0;
     }
@@ -314,10 +314,69 @@
     /* Left Library Rail */
     aside.library {
       background: var(--surface);
-      border-right: 1px solid var(--border);
       display: flex;
       flex-direction: column;
       min-height: 0;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .sidebar-resizer {
+      position: relative;
+      cursor: col-resize;
+      background: transparent;
+      user-select: none;
+      touch-action: none;
+      z-index: 15;
+    }
+    .sidebar-resizer::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 2px;
+      width: 1px;
+      background: var(--border);
+      transition: background 0.14s, width 0.14s, left 0.14s;
+    }
+    .sidebar-resizer:hover::before,
+    .sidebar-resizer.dragging::before {
+      left: 1px;
+      width: 3px;
+      background: rgba(129, 140, 248, 0.78);
+    }
+    .inline-rename-input {
+      width: 100% !important;
+      padding: 2px 6px !important;
+      font-size: 12px !important;
+      line-height: 1.35 !important;
+      border-radius: 5px !important;
+      background: var(--bg) !important;
+      border: 1px solid rgba(129, 140, 248, 0.8) !important;
+      color: var(--text) !important;
+      box-shadow: 0 0 0 2px rgba(129, 140, 248, 0.18);
+    }
+    .rename-icon-btn {
+      width: 22px;
+      height: 22px;
+      padding: 0;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-3);
+      font-size: 11px;
+      line-height: 1;
+      opacity: 0;
+      flex-shrink: 0;
+      transition: opacity 0.12s, color 0.12s, background 0.12s, border-color 0.12s;
+    }
+    .set-header:hover .rename-icon-btn,
+    .ver-row:hover .rename-icon-btn,
+    .ver-row.active .rename-icon-btn { opacity: 0.78; }
+    .rename-icon-btn:hover {
+      opacity: 1 !important;
+      color: #e0e7ff !important;
+      background: rgba(129, 140, 248, 0.2) !important;
+      border-color: rgba(129, 140, 248, 0.4) !important;
     }
     .lib-head {
       padding: 12px 12px 10px;
@@ -501,7 +560,7 @@
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      text-transform: uppercase;
+      font-size: 12px;
     }
     .set-meta {
       display: flex;
@@ -1450,6 +1509,9 @@
         </div>
       </div>
     </aside>
+
+    <!-- Draggable Sidebar Resizer (Antigravity-style) -->
+    <div id="sidebarResizer" class="sidebar-resizer" title="드래그하여 좌측 패널 폭 조절 (더블클릭: 기본 폭)"></div>
 
     <!-- Focused Main Workspace -->
     <main class="workspace">
@@ -2973,19 +3035,147 @@
       }
     }
 
+    // Antigravity-style Draggable Left Sidebar Width
+    const SIDEBAR_WIDTH_KEY = "cuecraft_sidebar_width";
+    const DEFAULT_SIDEBAR_WIDTH = 340;
+    function applySidebarWidth(px, persist = false) {
+      const shell = document.querySelector(".shell");
+      if (!shell) return;
+      const maxW = Math.max(320, Math.min(640, Math.floor(window.innerWidth * 0.55)));
+      const clamped = Math.max(240, Math.min(maxW, Math.round(px)));
+      shell.style.setProperty("--sidebar-w", `${clamped}px`);
+      if (persist) {
+        try { localStorage.setItem(SIDEBAR_WIDTH_KEY, String(clamped)); } catch {}
+      }
+      if (waveData) drawWave();
+      if (activeDeckTab === "eq") drawEqCurve();
+    }
+    (function initSidebarResizer() {
+      try {
+        const saved = parseInt(localStorage.getItem(SIDEBAR_WIDTH_KEY) || "", 10);
+        if (Number.isFinite(saved) && saved >= 240) applySidebarWidth(saved, false);
+      } catch {}
+      const resizer = document.getElementById("sidebarResizer");
+      if (!resizer) return;
+      let dragging = false;
+      resizer.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        dragging = true;
+        resizer.classList.add("dragging");
+        document.body.style.cursor = "col-resize";
+        document.body.style.userSelect = "none";
+      });
+      resizer.addEventListener("dblclick", () => applySidebarWidth(DEFAULT_SIDEBAR_WIDTH, true));
+      window.addEventListener("mousemove", (e) => {
+        if (!dragging) return;
+        applySidebarWidth(e.clientX, false);
+      });
+      window.addEventListener("mouseup", (e) => {
+        if (!dragging) return;
+        dragging = false;
+        resizer.classList.remove("dragging");
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+        applySidebarWidth(e.clientX, true);
+      });
+    })();
+
+    function startInlineRename(targetEl, currentText, onCommit) {
+      if (!targetEl || targetEl.dataset.editing === "1") return;
+      targetEl.dataset.editing = "1";
+      const origText = targetEl.textContent;
+      const inp = document.createElement("input");
+      inp.type = "text";
+      inp.className = "inline-rename-input";
+      inp.value = currentText || "";
+      inp.maxLength = 100;
+      inp.onclick = (e) => e.stopPropagation();
+      inp.ondblclick = (e) => e.stopPropagation();
+
+      let finished = false;
+      const finish = async (save) => {
+        if (finished) return;
+        finished = true;
+        const nextVal = inp.value.trim();
+        targetEl.dataset.editing = "";
+        if (!save || !nextVal || nextVal === currentText) {
+          targetEl.textContent = origText;
+          return;
+        }
+        targetEl.textContent = nextVal;
+        try {
+          await onCommit(nextVal);
+        } catch (err) {
+          targetEl.textContent = origText;
+          showToast("이름 변경 실패: " + err.message, true);
+        }
+      };
+
+      inp.onkeydown = (e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") {
+          e.preventDefault();
+          finish(true);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          finish(false);
+        }
+      };
+      inp.onblur = () => finish(true);
+
+      targetEl.textContent = "";
+      targetEl.appendChild(inp);
+      inp.focus();
+      inp.select();
+    }
+
+    async function commitRenameProject(projectId, newName) {
+      await api(`/api/projects/${encodeURIComponent(projectId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: newName }),
+      });
+      showToast(`프로젝트 이름 변경됨: ${newName}`);
+      await refreshState(currentVersionId, activeProjectId);
+    }
+
+    async function commitRenameSet(setSlug, newDisplayName, projectId = null) {
+      const pid = projectId || activeProjectId;
+      await api(`/api/sets/${encodeURIComponent(setSlug)}`, {
+        method: "PATCH",
+        headers: projectHeaders({ "Content-Type": "application/json" }, pid),
+        body: JSON.stringify({ display_name: newDisplayName }),
+      });
+      showToast(`그룹 이름 변경됨: ${newDisplayName}`);
+      await refreshState(currentVersionId, activeProjectId);
+    }
+
+    async function commitRenameVersion(versionId, newDisplayName, projectId = null) {
+      const pid = projectId || activeProjectId;
+      await api(`/api/versions/${encodeURIComponent(versionId)}`, {
+        method: "PATCH",
+        headers: projectHeaders({ "Content-Type": "application/json" }, pid),
+        body: JSON.stringify({ display_name: newDisplayName }),
+      });
+      showToast(`음원 이름 변경됨: ${newDisplayName}`);
+      await refreshState(currentVersionId, activeProjectId);
+    }
+
+    function versionLabelOf(v) {
+      return (v && v.display_name && v.display_name.trim()) ? v.display_name.trim() : (v ? v.id : "");
+    }
+
+    function setLabelOf(s) {
+      return (s && s.display_name && s.display_name.trim()) ? s.display_name.trim() : (s ? s.slug : "");
+    }
+
     async function renameProjectPrompt(projectId, currentName) {
       const next = prompt("새 프로젝트 이름을 입력하세요:", currentName || "");
       if (next === null) return;
       const cleaned = next.trim();
       if (!cleaned || cleaned === currentName) return;
       try {
-        await api(`/api/projects/${encodeURIComponent(projectId)}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: cleaned }),
-        });
-        showToast(`프로젝트 이름 변경됨: ${cleaned}`);
-        await refreshState(currentVersionId, activeProjectId);
+        await commitRenameProject(projectId, cleaned);
       } catch (err) {
         showToast("이름 변경 실패: " + err.message, true);
       }
@@ -3225,7 +3415,9 @@
 
           function nodeMatchesQuery(node) {
             if (!query) return true;
-            const hay = `${proj.name} ${s.slug} ${node.a.slug} ${node.v.id}`.toLowerCase();
+            const setDisp = setLabelOf(s);
+            const verDisp = versionLabelOf(node.v);
+            const hay = `${proj.name} ${setDisp} ${s.slug} ${node.a.slug} ${verDisp} ${node.v.id}`.toLowerCase();
             if (hay.includes(query)) return true;
             return node.children.some(child => nodeMatchesQuery(child));
           }
@@ -3291,9 +3483,19 @@
 
             const main = document.createElement("div");
             main.className = "ver-main";
+            const verLabel = versionLabelOf(v);
             const nameEl = document.createElement("div");
             nameEl.className = "ver-name";
-            nameEl.textContent = v.id;
+            nameEl.textContent = verLabel;
+            nameEl.title = verLabel !== v.id
+              ? `${verLabel} (${v.id}) — 더블클릭하여 이름 수정`
+              : `${v.id} — 더블클릭하여 이름 수정`;
+            nameEl.ondblclick = (e) => {
+              e.stopPropagation();
+              startInlineRename(nameEl, verLabel, (nextVal) =>
+                commitRenameVersion(v.id, nextVal, proj.id)
+              );
+            };
             const subEl = document.createElement("div");
             subEl.className = "ver-sub";
             subEl.textContent = describeVersionSub(v, a.role, isChild);
@@ -3320,18 +3522,31 @@
             durEl.className = "ver-dur num";
             durEl.textContent = fmtDur(v.duration_ms);
 
+            const renVerBtn = document.createElement("button");
+            renVerBtn.type = "button";
+            renVerBtn.className = "rename-icon-btn";
+            renVerBtn.textContent = "✎";
+            renVerBtn.title = "음원 이름 변경";
+            renVerBtn.setAttribute("aria-label", `${verLabel} 이름 변경`);
+            renVerBtn.onclick = (e) => {
+              e.stopPropagation();
+              startInlineRename(nameEl, verLabel, (nextVal) =>
+                commitRenameVersion(v.id, nextVal, proj.id)
+              );
+            };
+
             const delBtn = document.createElement("button");
             delBtn.type = "button";
             delBtn.className = "del-icon-btn";
             delBtn.textContent = "×";
-            delBtn.title = `${v.id} 삭제`;
-            delBtn.setAttribute("aria-label", `${v.id} 삭제`);
+            delBtn.title = `${verLabel} 삭제`;
+            delBtn.setAttribute("aria-label", `${verLabel} 삭제`);
             delBtn.onclick = (e) => {
               e.stopPropagation();
               deleteVersion(v.id, proj.id);
             };
 
-            row.append(durEl, delBtn);
+            row.append(durEl, renVerBtn, delBtn);
             wrap.appendChild(row);
 
             if (hasChildren) {
@@ -3359,10 +3574,19 @@
             const chev = document.createElement("span");
             chev.className = "set-chevron";
             chev.textContent = "▾";
+            const setLabel = setLabelOf(s);
             const titleEl = document.createElement("span");
             titleEl.className = "set-title";
-            titleEl.textContent = s.slug;
-            titleEl.title = `${s.slug} (${groupCount}개) — 클릭해서 접기/펼치기`;
+            titleEl.textContent = setLabel;
+            titleEl.title = setLabel !== s.slug
+              ? `${setLabel} (${s.slug}) — 클릭: 접기/펼치기 · 더블클릭: 이름 수정`
+              : `${s.slug} (${groupCount}개) — 클릭: 접기/펼치기 · 더블클릭: 이름 수정`;
+            titleEl.ondblclick = (e) => {
+              e.stopPropagation();
+              startInlineRename(titleEl, setLabel, (nextVal) =>
+                commitRenameSet(s.slug, nextVal, proj.id)
+              );
+            };
             left.append(chev, titleEl);
 
             const meta = document.createElement("div");
@@ -3371,18 +3595,31 @@
             cntEl.className = "set-count num";
             cntEl.textContent = String(groupCount);
 
+            const setRenBtn = document.createElement("button");
+            setRenBtn.type = "button";
+            setRenBtn.className = "rename-icon-btn";
+            setRenBtn.textContent = "✎";
+            setRenBtn.title = "그룹 이름 변경";
+            setRenBtn.setAttribute("aria-label", `${setLabel} 이름 변경`);
+            setRenBtn.onclick = (e) => {
+              e.stopPropagation();
+              startInlineRename(titleEl, setLabel, (nextVal) =>
+                commitRenameSet(s.slug, nextVal, proj.id)
+              );
+            };
+
             const setDelBtn = document.createElement("button");
             setDelBtn.type = "button";
             setDelBtn.className = "del-icon-btn";
             setDelBtn.textContent = "×";
-            setDelBtn.title = `'${s.slug}' 그룹 전체 삭제`;
-            setDelBtn.setAttribute("aria-label", `${s.slug} 그룹 삭제`);
+            setDelBtn.title = `'${setLabel}' 그룹 전체 삭제`;
+            setDelBtn.setAttribute("aria-label", `${setLabel} 그룹 삭제`);
             const capturedCount = groupCount;
             setDelBtn.onclick = (e) => {
               e.stopPropagation();
               deleteSet(s.slug, capturedCount, proj.id);
             };
-            meta.append(cntEl, setDelBtn);
+            meta.append(cntEl, setRenBtn, setDelBtn);
 
             hdr.append(left, meta);
             group.append(hdr, itemsWrap);
@@ -3428,8 +3665,14 @@
         pName.className = "proj-name";
         pName.textContent = proj.name;
         pName.title = isActiveProj
-          ? `${proj.name} (현재 작업 프로젝트)`
-          : `${proj.name} — 클릭하여 이 프로젝트로 전환`;
+          ? `${proj.name} (현재 작업 프로젝트 · 더블클릭: 이름 변경)`
+          : `${proj.name} — 클릭: 프로젝트 전환 · 더블클릭: 이름 변경`;
+        pName.ondblclick = (e) => {
+          e.stopPropagation();
+          startInlineRename(pName, proj.name, (nextVal) =>
+            commitRenameProject(proj.id, nextVal)
+          );
+        };
         pLeft.append(pChev, pDot, pName);
 
         const pActs = document.createElement("div");
@@ -3445,7 +3688,9 @@
         renBtn.title = "프로젝트 이름 변경";
         renBtn.onclick = (e) => {
           e.stopPropagation();
-          renameProjectPrompt(proj.id, proj.name);
+          startInlineRename(pName, proj.name, (nextVal) =>
+            commitRenameProject(proj.id, nextVal)
+          );
         };
         pActs.append(pCnt, renBtn);
 
@@ -3498,9 +3743,15 @@
 
       document.getElementById("emptyStage").style.display = "none";
       document.getElementById("editorStage").style.display = "flex";
-      document.getElementById("curVerId").textContent = v.id;
+      const curLabel = versionLabelOf(v);
+      const curTitleEl = document.getElementById("curVerId");
+      curTitleEl.textContent = curLabel;
+      curTitleEl.title = curLabel !== v.id ? `내부 ID: ${v.id}` : v.id;
+      const parentObj = v.parent_version_id ? versionMap[v.parent_version_id] : null;
       document.getElementById("curParent").textContent =
-        v.parent_version_id ? `← ${v.parent_version_id}` : "원본";
+        v.parent_version_id
+          ? `← ${parentObj ? versionLabelOf(parentObj) : v.parent_version_id}`
+          : "원본";
       document.getElementById("curSpecPill").textContent =
         `${v.sample_rate / 1000}kHz · ${v.channels === 1 ? "Mono" : "Stereo"} · ${fmtDur(v.duration_ms)} · ${v.license_id}`;
 

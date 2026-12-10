@@ -152,6 +152,7 @@ def estimate_sfx_job(
     *,
     prompt: str,
     set_slug: str | None = None,
+    display_name: str = "",
     count: int = 3,
     duration_sec: float = 1.5,
     preset_id: str | None = None,
@@ -233,6 +234,7 @@ def estimate_sfx_job(
         "sound_category": trace.sound_category,
         "adaptation_trace": trace.model_dump(mode="json"),
         "set_slug": effective_set,
+        "display_name": " ".join((display_name or prompt).strip().split())[:80],
         "count": count,
         "oversample_factor": oversample_factor,
         "total_calls": total_calls,
@@ -365,10 +367,18 @@ def execute_sfx_job(
     ) -> CandidateGenerationResult:
         asset_slug = f"{set_slug}_{slot_idx:02d}"
         default_rel_path = f"{export_subdir.rstrip('/')}/{asset_slug}.{preset.format}"
+        base_display = " ".join(
+            str(payload.get("display_name") or payload.get("prompt") or "").strip().split()
+        )[:80]
+        ver_display = (
+            f"{base_display} #{slot_idx}" if (base_display and count > 1) else base_display
+        )
         raw_ver, raw_qa = service.ingest_audio(
             raw_tmp,
             set_slug=set_slug,
             asset_slug=asset_slug,
+            set_display_name=base_display,
+            display_name=ver_display,
             role=preset.role,
             preset_id=preset.preset_id,
             default_rel_path=default_rel_path,
@@ -405,6 +415,9 @@ def execute_sfx_job(
                 ProcessOptions(
                     attenuate_peak_to_preset=True,
                     preset_id=preset.preset_id,
+                ),
+                display_name=(
+                    f"{raw_ver.display_name} · 게임규격" if raw_ver.display_name else ""
                 ),
             )
             derived_ver_id = derived_ver.id
@@ -591,6 +604,7 @@ def estimate_bgm_job(
     *,
     prompt: str,
     set_slug: str | None = None,
+    display_name: str = "",
     count: int = 1,
     duration_sec: float = 16.0,
     bpm: int | None = None,
@@ -647,6 +661,7 @@ def estimate_bgm_job(
         "sound_category": trace.sound_category,
         "adaptation_trace": trace.model_dump(mode="json"),
         "set_slug": effective_set,
+        "display_name": " ".join((display_name or prompt).strip().split())[:80],
         "count": count,
         "duration_sec": duration_sec,
         "bpm": bpm,
@@ -770,10 +785,18 @@ def execute_bgm_job(
                 raw_tmp = tmp_root / f"{asset_slug}{artifact.codec_ext}"
                 raw_tmp.write_bytes(artifact.audio_bytes)
 
+                base_display = " ".join(
+                    str(payload.get("display_name") or payload.get("prompt") or "").strip().split()
+                )[:80]
+                ver_display = (
+                    f"{base_display} #{idx}" if (base_display and count > 1) else base_display
+                )
                 raw_ver, raw_qa = service.ingest_audio(
                     raw_tmp,
                     set_slug=set_slug,
                     asset_slug=asset_slug,
+                    set_display_name=base_display,
+                    display_name=ver_display,
                     role=preset.role,
                     preset_id=preset.preset_id,
                     default_rel_path=default_rel_path,
@@ -803,6 +826,9 @@ def execute_bgm_job(
                             ),
                             target_lufs=preset.target_lufs,
                             preset_id=preset.preset_id,
+                        ),
+                        display_name=(
+                            f"{raw_ver.display_name} · 게임규격" if raw_ver.display_name else ""
                         ),
                     )
                     derived_ver_id = derived_ver.id
