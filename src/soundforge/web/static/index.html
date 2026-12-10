@@ -993,6 +993,8 @@
     /* Inline Quote / Recommendation Drawer */
     .inline-sheet {
       display: none;
+      position: relative;
+      overflow: hidden;
       margin-top: 12px;
       padding: 12px 14px;
       border-radius: var(--radius-md);
@@ -1001,6 +1003,84 @@
       font-size: 12.5px;
     }
     .inline-sheet.visible { display: block; }
+    @keyframes ccSpin {
+      to { transform: rotate(360deg); }
+    }
+    @keyframes ccIndeterminate {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(260%); }
+    }
+    .cc-spinner {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      border: 3px solid rgba(129, 140, 248, 0.2);
+      border-top-color: #818cf8;
+      border-right-color: #c7d2fe;
+      animation: ccSpin 0.8s linear infinite;
+      box-shadow: 0 0 20px rgba(129, 140, 248, 0.32);
+      flex-shrink: 0;
+    }
+    .cc-spinner-sm {
+      display: inline-block;
+      width: 13px;
+      height: 13px;
+      border-radius: 50%;
+      border: 2px solid currentColor;
+      border-top-color: transparent;
+      animation: ccSpin 0.75s linear infinite;
+      vertical-align: -2px;
+      flex-shrink: 0;
+    }
+    .quote-loading-overlay {
+      display: none;
+      position: absolute;
+      inset: 0;
+      z-index: 12;
+      background: rgba(11, 11, 15, 0.88);
+      backdrop-filter: blur(6px);
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      padding: 18px 20px;
+      text-align: center;
+    }
+    .quote-loading-overlay.active { display: flex; }
+    .quote-loading-title {
+      font-size: 14px;
+      font-weight: 650;
+      color: var(--text);
+      letter-spacing: -0.01em;
+    }
+    .quote-loading-sub {
+      font-size: 12px;
+      color: var(--text-2);
+      max-width: 440px;
+      line-height: 1.5;
+    }
+    .quote-loading-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11.5px;
+      color: #c7d2fe;
+    }
+    .quote-shimmer-track {
+      width: min(260px, 82%);
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+      margin-top: 2px;
+    }
+    .quote-shimmer-bar {
+      width: 42%;
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #818cf8 0%, #34d399 100%);
+      animation: ccIndeterminate 1.4s ease-in-out infinite;
+    }
     .sheet-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -1558,7 +1638,7 @@
                 </div>
                 <button class="ghost sm" id="resetAutoBtn" style="display:none;" onclick="resetComposerToAuto()">자동으로 되돌리기</button>
               </div>
-              <button class="primary pill-btn" onclick="requestEstimate()">사운드 만들기 →</button>
+              <button class="primary pill-btn" id="singleEstBtn" onclick="requestEstimate()">사운드 만들기 →</button>
             </div>
 
             <!-- Hidden-by-default Manual Override Drawer -->
@@ -1643,8 +1723,19 @@
               </div>
               <div id="qWarnings" style="color:var(--amber); font-size:11.5px; margin-bottom:8px;"></div>
               <div class="row" style="justify-content:flex-end;">
-                <button class="ghost sm" onclick="cancelQuote()">취소</button>
+                <button class="ghost sm" id="cancelQuoteBtn" onclick="cancelQuote()">취소</button>
                 <button class="primary sm" id="confirmGenBtn" onclick="executeQuote()">지금 생성하기</button>
+              </div>
+
+              <!-- Live Generation Loading Overlay inside Quote Box -->
+              <div id="quoteLoadingOverlay" class="quote-loading-overlay" role="status" aria-live="polite">
+                <div class="cc-spinner" aria-hidden="true"></div>
+                <div id="quoteLoadingTitle" class="quote-loading-title">AI 사운드 생성 중...</div>
+                <div id="quoteLoadingSub" class="quote-loading-sub">GPU 워커 연결 및 모델 준비 중입니다...</div>
+                <div class="quote-shimmer-track" aria-hidden="true">
+                  <div class="quote-shimmer-bar"></div>
+                </div>
+                <div id="quoteLoadingTimer" class="quote-loading-meta num">경과 시간 0:00</div>
               </div>
             </div>
           </div>
@@ -4153,9 +4244,69 @@
       else if (e.key === "2") switchSlot("B");
     });
 
+    let quoteGenerating = false;
+    let quoteTimerInterval = null;
+
+    function formatElapsed(sec) {
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return `${m}:${String(s).padStart(2, "0")}`;
+    }
+
+    function setQuoteLoading(active, isBgm = false, count = 1) {
+      quoteGenerating = !!active;
+      const overlay = document.getElementById("quoteLoadingOverlay");
+      const titleEl = document.getElementById("quoteLoadingTitle");
+      const subEl = document.getElementById("quoteLoadingSub");
+      const timerEl = document.getElementById("quoteLoadingTimer");
+      const cancelBtn = document.getElementById("cancelQuoteBtn");
+      const estBtn = document.getElementById("singleEstBtn");
+
+      if (quoteTimerInterval) {
+        clearInterval(quoteTimerInterval);
+        quoteTimerInterval = null;
+      }
+
+      if (cancelBtn) cancelBtn.disabled = quoteGenerating;
+      if (estBtn) estBtn.disabled = quoteGenerating;
+
+      if (!overlay) return;
+      if (!quoteGenerating) {
+        overlay.classList.remove("active");
+        return;
+      }
+
+      const kindTxt = isBgm ? "AI BGM 작곡 중..." : "AI 사운드 생성 중...";
+      if (titleEl) titleEl.textContent = count > 1 ? `${kindTxt} (${count}개)` : kindTxt;
+      if (subEl) subEl.textContent = "GPU 워커 연결 및 AI 모델 준비 중입니다...";
+      if (timerEl) timerEl.textContent = "경과 시간 0:00";
+      overlay.classList.add("active");
+
+      const startedAt = Date.now();
+      quoteTimerInterval = setInterval(() => {
+        const sec = Math.floor((Date.now() - startedAt) / 1000);
+        if (timerEl) timerEl.textContent = `경과 시간 ${formatElapsed(sec)}`;
+        if (subEl) {
+          if (sec >= 18) {
+            subEl.textContent = "고품질 오디오 렌더링 및 자동 QA 검수를 마무리하는 중입니다...";
+          } else if (sec >= 5) {
+            subEl.textContent = isBgm
+              ? "ACE-Step 1.5가 멜로디와 루프를 생성하는 중입니다... (최초 기동 시 20~40초 소요)"
+              : "Stable Audio가 사운드 파형을 생성하는 중입니다... (최초 기동 시 15~25초 소요)";
+          }
+        }
+      }, 500);
+    }
+
     async function requestEstimate() {
+      if (quoteGenerating) return;
       const prompt = document.getElementById("promptInput").value.trim();
       if (!prompt) { showToast("원하는 사운드를 입력하세요.", true); return; }
+      const estBtn = document.getElementById("singleEstBtn");
+      if (estBtn) {
+        estBtn.disabled = true;
+        estBtn.innerHTML = `<span class="cc-spinner-sm"></span> 분석 중...`;
+      }
       try {
         const durRaw = document.getElementById("durationInput").value.trim();
         const bpmRaw = document.getElementById("bgmBpmInput").value.trim();
@@ -4214,29 +4365,38 @@
         document.getElementById("quoteBox").classList.add("visible");
       } catch (err) {
         showToast("생성 준비 오류: " + err.message, true);
+      } finally {
+        if (estBtn) {
+          estBtn.disabled = false;
+          estBtn.textContent = "사운드 만들기 →";
+        }
       }
     }
 
     function cancelQuote() {
+      if (quoteGenerating) return;
       currentQuote = null;
       document.getElementById("quoteBox").classList.remove("visible");
     }
 
     async function executeQuote() {
-      if (!currentQuote) return;
+      if (!currentQuote || quoteGenerating) return;
       const btn = document.getElementById("confirmGenBtn");
+      const isBgmJob =
+        (currentQuote.auto_routing && currentQuote.auto_routing.job_kind === "bgm") ||
+        currentQuote.modality === "bgm";
+      const candCount = Number(currentQuote.candidate_count || 1);
       btn.disabled = true;
-      btn.textContent = "생성 중...";
+      btn.innerHTML = `<span class="cc-spinner-sm"></span> 생성 중...`;
+      setQuoteLoading(true, isBgmJob, candCount);
       try {
-        const isBgmJob =
-          (currentQuote.auto_routing && currentQuote.auto_routing.job_kind === "bgm") ||
-          currentQuote.modality === "bgm";
         const endpoint = isBgmJob ? "/api/bgm/generate" : "/api/sfx/generate";
         const job = await api(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ quote_id: currentQuote.quote_id }),
         });
+        setQuoteLoading(false);
         cancelQuote();
         const cands = (job.result && job.result.candidates) || [];
         const firstOk = cands.find(c => c.status === "succeeded");
@@ -4255,6 +4415,7 @@
       } catch (err) {
         showToast("생성 실패: " + err.message, true);
       } finally {
+        setQuoteLoading(false);
         btn.disabled = false;
         btn.textContent = "지금 생성하기";
       }
@@ -4431,7 +4592,7 @@
       }
       const btn = document.getElementById("batchEstBtn");
       btn.disabled = true;
-      btn.textContent = "견적 계산 중...";
+      btn.innerHTML = `<span class="cc-spinner-sm"></span> 견적 계산 중...`;
       try {
         const res = await api("/api/batch-estimate", {
           method: "POST",
@@ -4543,11 +4704,18 @@
         }
         const est = item.estimate;
         const stCell = document.getElementById(`batchRowStatus_${item.index}`);
-        if (stCell) stCell.innerHTML = `<span class="tag-pill" style="color:#c7d2fe;">생성 중...</span>`;
+        if (stCell) {
+          stCell.innerHTML = `<span class="tag-pill" style="color:#c7d2fe;"><span class="cc-spinner-sm" style="width:10px;height:10px;border-width:1.6px;"></span> 생성 중</span>`;
+        }
 
         const pctStart = Math.round((done / total) * 100);
-        document.getElementById("batchProgressLabel").textContent =
-          `[${done + 1} / ${total}] "${item.prompt}" 생성 중...`;
+        const progLbl = document.getElementById("batchProgressLabel");
+        if (progLbl) {
+          progLbl.innerHTML = `<span class="cc-spinner-sm" style="margin-right:6px;"></span>`;
+          progLbl.appendChild(
+            document.createTextNode(`[${done + 1} / ${total}] "${item.prompt}" 생성 중...`)
+          );
+        }
         document.getElementById("batchProgressPct").textContent = `${pctStart}%`;
         document.getElementById("batchProgressFill").style.width = `${Math.max(4, pctStart)}%`;
 
