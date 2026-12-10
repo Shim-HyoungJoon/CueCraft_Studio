@@ -287,9 +287,9 @@ def _render_login_html(*, multi_user: bool, require_password: bool = True) -> st
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CueCraft Studio — 팀 로그인</title>
-  <link rel="icon" href="/favicon.ico" sizes="any" />
-  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png" />
-  <link rel="apple-touch-icon" href="/static/icon-192.png" />
+  <link rel="icon" href="/favicon.ico?v=2" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png?v=2" />
+  <link rel="apple-touch-icon" href="/static/icon-192.png?v=2" />
   <style>
     :root {{ color-scheme: dark; }}
     * {{ box-sizing: border-box; }}
@@ -305,8 +305,8 @@ def _render_login_html(*, multi_user: bool, require_password: bool = True) -> st
     }}
     .brand {{ display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }}
     .logo {{
-      width: 32px; height: 32px; border-radius: 8px; overflow: hidden; flex-shrink: 0;
-      border: 1px solid rgba(255,255,255,0.12); background: #09090b;
+      width: 36px; height: 36px; border-radius: 9px; overflow: hidden; flex-shrink: 0;
+      border: 1px solid rgba(165,180,252,0.28); background: #09090b;
     }}
     .logo img {{ width: 100%; height: 100%; display: block; object-fit: cover; }}
     h1 {{ font-size: 16px; margin: 0; font-weight: 650; letter-spacing: -0.02em; }}
@@ -333,7 +333,7 @@ def _render_login_html(*, multi_user: bool, require_password: bool = True) -> st
   <form class="card" onsubmit="submitLogin(event)">
     <div class="brand">
       <div class="logo">
-        <img src="/static/icon-192.png" alt="CueCraft Studio" width="32" height="32" />
+        <img src="/static/icon-192.png?v=2" alt="CueCraft Studio" width="36" height="36" />
       </div>
       <h1>CueCraft Studio</h1>
     </div>
