@@ -240,25 +240,45 @@ class AceStepBgmEngine:
         project_root = os.environ.get("ACESTEP_PROJECT_ROOT", "/cache/acestep")
         ckpt_dir = os.environ.get("ACESTEP_CHECKPOINT_DIR", f"{project_root}/checkpoints")
         dit_cfg = os.environ.get("ACESTEP_DIT_CONFIG", "acestep-v15-turbo")
-        lm_model = os.environ.get("ACESTEP_LM_MODEL", "acestep-5Hz-lm-0.6B")
+        lm_model = os.environ.get("ACESTEP_LM_MODEL", "acestep-5Hz-lm-1.7B")
 
         if self._dit_handler is None:
             dit = AceStepHandler()
-            dit.initialize_service(
+            dit_res = dit.initialize_service(
                 project_root=project_root,
                 config_path=dit_cfg,
                 device=device,
             )
+            dit_ok = (
+                bool(dit_res[1])
+                if isinstance(dit_res, tuple) and len(dit_res) >= 2
+                else bool(dit_res)
+            )
+            if not dit_ok:
+                dit_msg = (
+                    str(dit_res[0])
+                    if isinstance(dit_res, tuple) and len(dit_res) >= 1
+                    else str(dit_res)
+                )
+                raise RuntimeError(f"ACE-Step DiT init failed: {dit_msg}")
             self._dit_handler = dit
         if self._llm_handler is None:
-            llm = LLMHandler()
-            llm.initialize(
-                checkpoint_dir=ckpt_dir,
-                lm_model_path=lm_model,
-                backend="pt",
-                device=device,
-            )
-            self._llm_handler = llm
+            for cand in dict.fromkeys([lm_model, "acestep-5Hz-lm-1.7B", "acestep-5Hz-lm-0.6B"]):
+                llm = LLMHandler()
+                llm_res = llm.initialize(
+                    checkpoint_dir=ckpt_dir,
+                    lm_model_path=cand,
+                    backend="pt",
+                    device=device,
+                )
+                llm_ok = (
+                    bool(llm_res[1])
+                    if isinstance(llm_res, tuple) and len(llm_res) >= 2
+                    else bool(llm_res)
+                )
+                if llm_ok:
+                    self._llm_handler = llm
+                    break
 
         eff_lyrics = "[Instrumental]" if instrumental else (lyrics or "[Instrumental]")
         params = GenerationParams(
@@ -267,6 +287,7 @@ class AceStepBgmEngine:
             bpm=bpm,
             duration=int(round(dur)),
             seed=actual_seed,
+            thinking=self._llm_handler is not None,
         )
         gen_cfg = GenerationConfig(batch_size=1, audio_format="wav")
 

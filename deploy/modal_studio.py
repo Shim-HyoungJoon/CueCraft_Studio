@@ -91,13 +91,13 @@ gpu_image = (
         "torchcodec>=0.2.0",
         "einops>=0.8.0",
         "einops-exts>=0.0.4",
-        "transformers>=4.46.0",
-        "diffusers>=0.32.0",
-        "accelerate>=1.0.0",
+        "transformers>=4.51.0,<4.58.0",
+        "diffusers>=0.37.0",
+        "accelerate>=1.12.0",
         "safetensors>=0.4.5",
-        "huggingface-hub>=0.25.0",
+        "huggingface-hub>=0.34.0,<1.0",
         "alias-free-torch>=0.0.6",
-        "vector-quantize-pytorch>=1.20.0",
+        "vector-quantize-pytorch>=1.27.15",
         "local-attention>=1.9.0",
         "x-transformers>=1.42.0",
         "ema-pytorch>=0.5.0",
@@ -258,22 +258,56 @@ class CueCraftGpuWorker:
 
         if self.ace_dit is None:
             dit = AceStepHandler()
-            dit.initialize_service(
+            dit_res = dit.initialize_service(
                 project_root=project_root,
                 config_path="acestep-v15-turbo",
                 device="cuda",
             )
-            self.ace_dit = dit
-        if self.ace_llm is None:
-            llm = LLMHandler()
-            llm.initialize(
-                checkpoint_dir=ckpt_dir,
-                lm_model_path="acestep-5Hz-lm-0.6B",
-                backend="pt",
-                device="cuda",
+            dit_ok = (
+                bool(dit_res[1])
+                if isinstance(dit_res, tuple) and len(dit_res) >= 2
+                else bool(dit_res)
             )
-            self.ace_llm = llm
+            if not dit_ok:
+                dit_msg = (
+                    str(dit_res[0])
+                    if isinstance(dit_res, tuple) and len(dit_res) >= 1
+                    else str(dit_res)
+                )
+                raise RuntimeError(f"ACE-Step DiT init failed: {dit_msg}")
+            self.ace_dit = dit
             model_volume.commit()
+
+        if self.ace_llm is None:
+            lm_candidates = [
+                os.environ.get("ACESTEP_LM_MODEL", "").strip() or "acestep-5Hz-lm-1.7B",
+                "acestep-5Hz-lm-0.6B",
+            ]
+            last_lm_msg = ""
+            for lm_name in dict.fromkeys(lm_candidates):
+                llm = LLMHandler()
+                llm_res = llm.initialize(
+                    checkpoint_dir=ckpt_dir,
+                    lm_model_path=lm_name,
+                    backend="pt",
+                    device="cuda",
+                )
+                llm_ok = (
+                    bool(llm_res[1])
+                    if isinstance(llm_res, tuple) and len(llm_res) >= 2
+                    else bool(llm_res)
+                )
+                if llm_ok:
+                    self.ace_llm = llm
+                    model_volume.commit()
+                    break
+                last_lm_msg = (
+                    str(llm_res[0])
+                    if isinstance(llm_res, tuple) and len(llm_res) >= 1
+                    else str(llm_res)
+                )
+            if self.ace_llm is None and last_lm_msg:
+                print(f"[ACE-Step] 5Hz LM unavailable, continuing DiT-only: {last_lm_msg}")
 
         actual_seed = seed if seed is not None else random.randint(1, 2_000_000_000)
         dur = max(5.0, min(float(duration_sec), 300.0))
@@ -283,6 +317,7 @@ class CueCraftGpuWorker:
             bpm=bpm,
             duration=int(round(dur)),
             seed=actual_seed,
+            thinking=self.ace_llm is not None,
         )
         gen_cfg = GenerationConfig(batch_size=1, audio_format="wav")
 
