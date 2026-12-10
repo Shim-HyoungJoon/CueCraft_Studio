@@ -56,6 +56,8 @@
       -webkit-font-smoothing: antialiased;
       font-size: 13px;
       line-height: 1.5;
+      word-break: keep-all;
+      overflow-wrap: break-word;
     }
 
     ::-webkit-scrollbar { width: 6px; height: 6px; }
@@ -343,7 +345,123 @@
       overflow-y: auto;
       padding: 8px;
     }
-    .set-group { margin-bottom: 10px; }
+    /* Antigravity-style Collapsible Game Project Tree */
+    .proj-group {
+      margin-bottom: 10px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .proj-group.active-proj {
+      background: rgba(129, 140, 248, 0.05);
+      border-color: rgba(129, 140, 248, 0.24);
+    }
+    .proj-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 7px 8px;
+      border-radius: 9px;
+      cursor: pointer;
+      user-select: none;
+      transition: background 0.12s, color 0.12s;
+    }
+    .proj-header:hover { background: var(--elevated); }
+    .proj-header-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      flex: 1;
+    }
+    .proj-chevron {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 16px;
+      height: 16px;
+      font-size: 11px;
+      color: var(--text-3);
+      border-radius: 4px;
+      transition: transform 0.14s ease, background 0.12s;
+      flex-shrink: 0;
+    }
+    .proj-chevron:hover { background: rgba(255, 255, 255, 0.08); color: var(--text); }
+    .proj-group.collapsed .proj-chevron { transform: rotate(-90deg); }
+    .proj-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      background: rgba(255, 255, 255, 0.22);
+    }
+    .proj-group.active-proj .proj-dot {
+      background: var(--accent);
+      box-shadow: 0 0 8px rgba(129, 140, 248, 0.75);
+    }
+    .proj-name {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-2);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .proj-group.active-proj .proj-name { color: var(--text); }
+    .proj-actions {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      flex-shrink: 0;
+    }
+    .proj-act-btn {
+      width: 20px;
+      height: 20px;
+      padding: 0;
+      border-radius: 5px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-3);
+      font-size: 11px;
+      line-height: 1;
+      opacity: 0;
+      transition: opacity 0.12s, color 0.12s, background 0.12s;
+    }
+    .proj-header:hover .proj-act-btn,
+    .proj-group.active-proj .proj-act-btn { opacity: 0.7; }
+    .proj-act-btn:hover {
+      opacity: 1 !important;
+      color: var(--text) !important;
+      background: rgba(255, 255, 255, 0.08) !important;
+    }
+    .proj-act-btn.danger:hover {
+      color: var(--rose) !important;
+      background: var(--rose-soft) !important;
+    }
+    .proj-body {
+      padding: 2px 6px 6px 14px;
+    }
+    .proj-group.collapsed .proj-body { display: none; }
+    .proj-empty {
+      padding: 8px 6px 4px;
+      font-size: 11.5px;
+      color: var(--text-3);
+    }
+    .new-proj-btn {
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: var(--accent-soft);
+      color: #e0e7ff;
+      border-color: rgba(129, 140, 248, 0.35);
+      font-weight: 550;
+    }
+    .new-proj-btn:hover {
+      background: rgba(129, 140, 248, 0.26) !important;
+      border-color: rgba(129, 140, 248, 0.55) !important;
+    }
+    .set-group { margin-bottom: 6px; }
     .set-header {
       font-size: 11px;
       font-weight: 600;
@@ -634,21 +752,35 @@
 
     /* Empty Welcome */
     .empty-hero {
-      padding: 56px 24px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 56px 28px;
       text-align: center;
+      word-break: keep-all;
+      overflow-wrap: break-word;
       color: var(--text-2);
       border: 1px dashed var(--border-strong);
       border-radius: var(--radius-lg);
       background: rgba(17, 17, 20, 0.5);
     }
     .empty-hero h2 {
-      margin: 0 0 8px;
-      font-size: 18px;
+      margin: 0;
+      font-size: 17px;
       font-weight: 600;
       color: var(--text);
       letter-spacing: -0.02em;
+      line-height: 1.45;
     }
-    .empty-hero p { margin: 0; font-size: 13px; color: var(--text-2); }
+    .empty-hero p {
+      margin: 0;
+      max-width: 520px;
+      font-size: 13px;
+      color: var(--text-2);
+      line-height: 1.65;
+    }
 
     /* Stage Header */
     .stage-top {
@@ -1088,21 +1220,24 @@
   </header>
 
   <div class="shell">
-    <!-- Dedicated Clean Asset Library -->
+    <!-- Dedicated Game Project & Asset Tree -->
     <aside class="library">
       <div class="lib-head">
         <div class="lib-title-row">
           <div style="display:flex; align-items:center; gap:6px;">
-            <span>라이브러리</span>
-            <span id="libCount" class="num set-count">0</span>
+            <span>프로젝트</span>
+            <span id="libCount" class="num set-count" title="전체 사운드 개수">0</span>
           </div>
-          <button id="toggleAllSetsBtn" class="ghost lib-collapse-btn" onclick="toggleAllSets()" title="모든 그룹 접기/펼치기">모두 접기</button>
+          <div style="display:flex; align-items:center; gap:4px;">
+            <button id="toggleAllSetsBtn" class="ghost lib-collapse-btn" onclick="toggleAllSets()" title="모든 항목 접기/펼치기">모두 접기</button>
+            <button class="new-proj-btn" onclick="openNewProjectModal()" title="새 게임 프로젝트 생성">+ 새 프로젝트</button>
+          </div>
         </div>
-        <input id="libSearch" class="lib-search" type="text" placeholder="에셋 검색..." oninput="renderTree()" />
+        <input id="libSearch" class="lib-search" type="text" placeholder="프로젝트 · 사운드 검색..." oninput="renderTree()" />
       </div>
       <div id="treeContainer" class="lib-list">
         <div style="padding:20px 10px; color:var(--text-3); text-align:center; font-size:12px;">
-          아직 생성된 사운드가 없습니다.
+          불러오는 중...
         </div>
       </div>
     </aside>
@@ -1115,6 +1250,7 @@
         <section class="composer-card">
           <div class="composer-top">
             <div class="row" style="gap:8px; flex-wrap:wrap;">
+              <span id="composerProjBadge" class="tag-pill" title="현재 사운드가 저장될 게임 프로젝트">📁 프로젝트</span>
               <span id="autoModeBadge" class="tag-pill" style="background:var(--accent-soft); border-color:rgba(129,140,248,0.4); color:#e0e7ff;">
                 ✨ AI 자동 판단
               </span>
@@ -1236,8 +1372,8 @@
 
         <!-- Empty Welcome Stage -->
         <section id="emptyStage" class="empty-hero">
-          <h2>사운드를 생성하거나 왼쪽에서 선택하세요</h2>
-          <p>위 프롬프트로 SFX·BGM을 생성하면 파형 길이 자르기, 실시간 EQ 톤 조정, 승인 및 게임 폴더 내보내기를 바로 할 수 있습니다.</p>
+          <h2>사운드를 생성하거나 왼쪽 프로젝트에서 선택하세요</h2>
+          <p>위 프롬프트로 SFX·BGM을 생성하면 파형 자르기, 실시간 3밴드 EQ 조정, 취향 학습 및 다운로드를 바로 진행할 수 있습니다.</p>
         </section>
 
         <!-- Active Audio Editor Stage -->
@@ -1505,6 +1641,31 @@
     </main>
   </div>
 
+  <!-- New Game Project Modal -->
+  <dialog id="newProjectModal" style="max-width:440px;">
+    <div class="modal-head">
+      <h3>새 게임 프로젝트 만들기</h3>
+      <button class="ghost icon-btn" onclick="document.getElementById('newProjectModal').close()">✕</button>
+    </div>
+    <form onsubmit="submitNewProject(event)" style="display:flex; flex-direction:column; gap:12px;">
+      <div>
+        <label class="field-label" for="newProjName">프로젝트 이름</label>
+        <input id="newProjName" type="text" maxlength="60" placeholder="예: 검혼 RPG, 우주 슈터, 캐주얼 퍼즐" required />
+      </div>
+      <div>
+        <label class="field-label" for="newProjGenre">장르 · 분위기 (선택 · 추후 기획서 분석으로 자동 갱신 가능)</label>
+        <input id="newProjGenre" type="text" maxlength="80" placeholder="예: 동양 무협 다크 액션 RPG" />
+      </div>
+      <div style="font-size:11.5px; color:var(--text-3); line-height:1.5;">
+        각 게임 프로젝트는 사운드 목록, 기획서, Audio Bible, 취향 학습 기록이 완전히 독립적으로 관리됩니다.
+      </div>
+      <div class="row" style="justify-content:flex-end; margin-top:4px;">
+        <button type="button" class="ghost" onclick="document.getElementById('newProjectModal').close()">취소</button>
+        <button type="submit" class="primary" id="createProjSubmitBtn">프로젝트 생성</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- Upload Audio Modal -->
   <dialog id="uploadModal" style="max-width:460px;">
     <div class="modal-head">
@@ -1684,14 +1845,20 @@
     ];
 
     let appState = null;
+    let activeProjectId = "default";
     let versionMap = {};
     let assetByVersion = {};
     let setByVersion = {};
     const COLLAPSED_STORAGE_KEY = "cuecraft_collapsed_sets";
+    const COLLAPSED_PROJ_STORAGE_KEY = "cuecraft_collapsed_projects";
     let loadedCollapsedUserKey = null;
     function getCollapsedStorageKey() {
       const u = appState && appState.current_user ? String(appState.current_user) : "";
       return u ? `${COLLAPSED_STORAGE_KEY}:${u}` : COLLAPSED_STORAGE_KEY;
+    }
+    function getCollapsedProjStorageKey() {
+      const u = appState && appState.current_user ? String(appState.current_user) : "";
+      return u ? `${COLLAPSED_PROJ_STORAGE_KEY}:${u}` : COLLAPSED_PROJ_STORAGE_KEY;
     }
     function loadCollapsedSets() {
       const key = getCollapsedStorageKey();
@@ -1703,13 +1870,37 @@
       } catch {
         collapsedSets = new Set();
       }
+      try {
+        const savedP = JSON.parse(localStorage.getItem(getCollapsedProjStorageKey()) || "[]");
+        collapsedProjects = new Set(Array.isArray(savedP) ? savedP : []);
+      } catch {
+        collapsedProjects = new Set();
+      }
     }
     let collapsedSets = new Set();
+    let collapsedProjects = new Set();
     loadCollapsedSets();
     function saveCollapsedSets() {
       try {
         localStorage.setItem(getCollapsedStorageKey(), JSON.stringify([...collapsedSets]));
       } catch {}
+    }
+    function saveCollapsedProjects() {
+      try {
+        localStorage.setItem(getCollapsedProjStorageKey(), JSON.stringify([...collapsedProjects]));
+      } catch {}
+    }
+    function projectHeaders(extra = {}, projectIdOverride = null) {
+      const h = { ...extra };
+      const pid = projectIdOverride || h["X-CueCraft-Project"] || activeProjectId;
+      if (pid) h["X-CueCraft-Project"] = pid;
+      return h;
+    }
+    function withProjectQuery(url, projectIdOverride = null) {
+      const pid = projectIdOverride || activeProjectId;
+      if (!pid) return url;
+      const sep = url.includes("?") ? "&" : "?";
+      return `${url}${sep}project_id=${encodeURIComponent(pid)}`;
     }
     let selectedFeedbackTags = new Set();
     let currentRecommendation = null;
@@ -2173,7 +2364,11 @@
     }
 
     async function api(url, opts = {}) {
-      const resp = await fetch(url, opts);
+      const mergedOpts = { ...opts };
+      if (!url.startsWith("/api/auth/")) {
+        mergedOpts.headers = projectHeaders(opts.headers || {});
+      }
+      const resp = await fetch(url, mergedOpts);
       const text = await resp.text();
       let parsed = null;
       try { parsed = JSON.parse(text); } catch { parsed = text; }
@@ -2183,9 +2378,16 @@
       return parsed;
     }
 
-    async function refreshState(selectVersionId = null) {
+    async function refreshState(selectVersionId = null, projectIdOverride = null) {
       try {
-        appState = await api("/api/state");
+        if (projectIdOverride) activeProjectId = projectIdOverride;
+        const reqOpts = projectIdOverride
+          ? { headers: projectHeaders({}, projectIdOverride) }
+          : {};
+        appState = await api("/api/state", reqOpts);
+        if (appState.active_project_id) {
+          activeProjectId = appState.active_project_id;
+        }
         loadCollapsedSets();
         renderHeader();
         renderSelects();
@@ -2224,7 +2426,12 @@
 
     function renderHeader() {
       const bible = appState.audio_bible;
-      document.getElementById("projectTitle").textContent = bible.project_name || "Project";
+      const projects = appState.projects || [];
+      const activeProj = projects.find(p => p.id === activeProjectId);
+      const projDisplayName = (activeProj && activeProj.name) || bible.project_name || "Project";
+      document.getElementById("projectTitle").textContent = projDisplayName;
+      const compBadge = document.getElementById("composerProjBadge");
+      if (compBadge) compBadge.textContent = `📁 ${projDisplayName}`;
 
       const dot = document.getElementById("workerDot");
       const lbl = document.getElementById("workerLabel");
@@ -2348,55 +2555,198 @@
       updateAutoModeBadge();
     }
 
-    function toggleSetCollapse(setSlug) {
-      if (collapsedSets.has(setSlug)) collapsedSets.delete(setSlug);
-      else collapsedSets.add(setSlug);
+    function openNewProjectModal() {
+      document.getElementById("newProjName").value = "";
+      document.getElementById("newProjGenre").value = "";
+      document.getElementById("newProjectModal").showModal();
+      setTimeout(() => document.getElementById("newProjName").focus(), 40);
+    }
+
+    async function submitNewProject(e) {
+      e.preventDefault();
+      const name = document.getElementById("newProjName").value.trim();
+      const genre = document.getElementById("newProjGenre").value.trim();
+      if (!name) return;
+      const btn = document.getElementById("createProjSubmitBtn");
+      btn.disabled = true;
+      btn.textContent = "생성 중...";
+      try {
+        const res = await api("/api/projects", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, genre }),
+        });
+        document.getElementById("newProjectModal").close();
+        stopAudio();
+        currentVersionId = null;
+        slotA = null;
+        slotB = null;
+        cancelQuote();
+        const newId = res.active_project_id;
+        collapsedProjects.delete(newId);
+        saveCollapsedProjects();
+        showToast(`새 게임 프로젝트 생성됨: ${name}`);
+        await refreshState(null, newId);
+        document.getElementById("promptInput").focus();
+      } catch (err) {
+        showToast("프로젝트 생성 실패: " + err.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "프로젝트 생성";
+      }
+    }
+
+    async function switchProject(projectId, selectVersionId = null) {
+      if (!projectId) return;
+      if (projectId === activeProjectId && !selectVersionId) {
+        toggleProjectCollapse(projectId);
+        return;
+      }
+      try {
+        await api(`/api/projects/${encodeURIComponent(projectId)}/select`, { method: "POST" });
+        stopAudio();
+        if (projectId !== activeProjectId) {
+          currentVersionId = null;
+          slotA = null;
+          slotB = null;
+          cancelQuote();
+        }
+        collapsedProjects.delete(projectId);
+        saveCollapsedProjects();
+        await refreshState(selectVersionId, projectId);
+      } catch (err) {
+        showToast("프로젝트 전환 실패: " + err.message, true);
+      }
+    }
+
+    async function renameProjectPrompt(projectId, currentName) {
+      const next = prompt("새 프로젝트 이름을 입력하세요:", currentName || "");
+      if (next === null) return;
+      const cleaned = next.trim();
+      if (!cleaned || cleaned === currentName) return;
+      try {
+        await api(`/api/projects/${encodeURIComponent(projectId)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: cleaned }),
+        });
+        showToast(`프로젝트 이름 변경됨: ${cleaned}`);
+        await refreshState(currentVersionId, activeProjectId);
+      } catch (err) {
+        showToast("이름 변경 실패: " + err.message, true);
+      }
+    }
+
+    async function deleteProjectPrompt(projectId, name, verCount) {
+      const msg = `'${name}' 게임 프로젝트를 삭제할까요?\n하위 사운드 ${verCount}개와 기획서·취향 기록이 모두 삭제됩니다.`;
+      if (!confirm(msg)) return;
+      try {
+        const res = await api(`/api/projects/${encodeURIComponent(projectId)}`, { method: "DELETE" });
+        collapsedProjects.delete(projectId);
+        saveCollapsedProjects();
+        for (const k of Object.keys(bufferCache)) {
+          if (k.startsWith(`${projectId}::`)) delete bufferCache[k];
+        }
+        if (projectId === activeProjectId) {
+          stopAudio();
+          currentVersionId = null;
+          slotA = null;
+          slotB = null;
+        }
+        showToast(`프로젝트 삭제됨: ${name}`);
+        await refreshState(null, res.active_project_id);
+      } catch (err) {
+        showToast("프로젝트 삭제 실패: " + err.message, true);
+      }
+    }
+
+    function toggleProjectCollapse(projectId) {
+      if (collapsedProjects.has(projectId)) collapsedProjects.delete(projectId);
+      else collapsedProjects.add(projectId);
+      saveCollapsedProjects();
+      renderTree();
+    }
+
+    function setCollapseKey(projectId, setSlug) {
+      return `${projectId}::${setSlug}`;
+    }
+
+    function toggleSetCollapse(projectId, setSlug) {
+      const key = setCollapseKey(projectId, setSlug);
+      if (collapsedSets.has(key)) collapsedSets.delete(key);
+      else collapsedSets.add(key);
       saveCollapsedSets();
       renderTree();
     }
 
     function toggleAllSets() {
-      const sets = (appState && appState.tree && appState.tree.sets) || [];
-      const slugs = sets.map(s => s.slug);
-      if (slugs.length === 0) return;
-      const allCollapsed = slugs.every(slug => collapsedSets.has(slug));
-      if (allCollapsed) collapsedSets.clear();
-      else slugs.forEach(slug => collapsedSets.add(slug));
+      const projects = (appState && appState.projects) || [];
+      if (projects.length === 0) return;
+      const allKeys = [];
+      for (const p of projects) {
+        for (const s of ((p.tree && p.tree.sets) || [])) {
+          allKeys.push(setCollapseKey(p.id, s.slug));
+        }
+      }
+      if (allKeys.length === 0) {
+        const allPCollapsed = projects.every(p => collapsedProjects.has(p.id));
+        if (allPCollapsed) collapsedProjects.clear();
+        else projects.forEach(p => collapsedProjects.add(p.id));
+        saveCollapsedProjects();
+        renderTree();
+        return;
+      }
+      const allCollapsed = allKeys.every(k => collapsedSets.has(k));
+      if (allCollapsed) {
+        collapsedSets.clear();
+        collapsedProjects.clear();
+      } else {
+        allKeys.forEach(k => collapsedSets.add(k));
+      }
       saveCollapsedSets();
+      saveCollapsedProjects();
       renderTree();
     }
 
-    async function deleteVersion(versionId) {
+    async function deleteVersion(versionId, projectId = null) {
       if (!versionId) return;
+      const pid = projectId || activeProjectId;
       if (!confirm(`'${versionId}' 버전을 삭제할까요?\n(이미 게임 폴더로 내보낸 파일은 유지됩니다.)`)) return;
       try {
-        if (currentVersionId === versionId) stopAudio();
-        delete bufferCache[versionId];
-        await api(`/api/versions/${encodeURIComponent(versionId)}`, { method: "DELETE" });
-        if (currentVersionId === versionId) currentVersionId = null;
+        if (pid === activeProjectId && currentVersionId === versionId) stopAudio();
+        delete bufferCache[`${pid}::${versionId}`];
+        await api(`/api/versions/${encodeURIComponent(versionId)}`, {
+          method: "DELETE",
+          headers: projectHeaders({}, pid),
+        });
+        if (pid === activeProjectId && currentVersionId === versionId) currentVersionId = null;
         showToast(`삭제 완료: ${versionId}`);
-        await refreshState();
+        await refreshState(currentVersionId, activeProjectId);
       } catch (err) {
         showToast("삭제 실패: " + err.message, true);
       }
     }
 
-    async function deleteSet(setSlug, count) {
+    async function deleteSet(setSlug, count, projectId = null) {
       if (!setSlug) return;
+      const pid = projectId || activeProjectId;
       if (!confirm(`'${setSlug}' 그룹의 샘플 ${count}개를 모두 삭제할까요?\n(이미 게임 폴더로 내보낸 파일은 유지됩니다.)`)) return;
       try {
-        const res = await api(`/api/sets/${encodeURIComponent(setSlug)}`, { method: "DELETE" });
+        const res = await api(`/api/sets/${encodeURIComponent(setSlug)}`, {
+          method: "DELETE",
+          headers: projectHeaders({}, pid),
+        });
         for (const vid of (res.deleted_version_ids || [])) {
-          if (currentVersionId === vid) {
+          if (pid === activeProjectId && currentVersionId === vid) {
             stopAudio();
             currentVersionId = null;
           }
-          delete bufferCache[vid];
+          delete bufferCache[`${pid}::${vid}`];
         }
-        collapsedSets.delete(setSlug);
+        collapsedSets.delete(setCollapseKey(pid, setSlug));
         saveCollapsedSets();
         showToast(`'${setSlug}' 그룹 삭제됨 (${res.deleted_count}개)`);
-        await refreshState();
+        await refreshState(currentVersionId, activeProjectId);
       } catch (err) {
         showToast("그룹 삭제 실패: " + err.message, true);
       }
@@ -2408,128 +2758,231 @@
       setByVersion = {};
       const container = document.getElementById("treeContainer");
       const query = (document.getElementById("libSearch").value || "").trim().toLowerCase();
-      const sets = (appState && appState.tree && appState.tree.sets) || [];
+      const projects = (appState && appState.projects && appState.projects.length > 0)
+        ? appState.projects
+        : [{
+            id: activeProjectId || "default",
+            name: (appState && appState.audio_bible && appState.audio_bible.project_name) || "기본 프로젝트",
+            tree: (appState && appState.tree) || { sets: [] },
+          }];
 
-      let totalVers = 0;
-      const visibleSlugs = [];
+      let totalAllVers = 0;
+      const visibleSetKeys = [];
       const frag = document.createDocumentFragment();
-      for (const s of sets) {
-        const isCollapsed = !query && collapsedSets.has(s.slug);
-        const group = document.createElement("div");
-        group.className = "set-group" + (isCollapsed ? " collapsed" : "");
 
-        const itemsWrap = document.createElement("div");
-        itemsWrap.className = "set-items";
-        let groupCount = 0;
+      for (const proj of projects) {
+        const isActiveProj = proj.id === activeProjectId;
+        const projSets = (proj.tree && proj.tree.sets) || [];
+        const projMatchesQuery = !query || (proj.name || "").toLowerCase().includes(query);
 
-        for (const a of s.assets) {
-          for (const v of a.versions) {
-            versionMap[v.id] = v;
-            assetByVersion[v.id] = a;
-            setByVersion[v.id] = s.slug;
-            totalVers++;
+        let projTotalVers = 0;
+        let projVisibleVers = 0;
+        const bodyWrap = document.createElement("div");
+        bodyWrap.className = "proj-body";
 
-            const hay = `${s.slug} ${a.slug} ${v.id}`.toLowerCase();
-            if (query && !hay.includes(query)) continue;
-            groupCount++;
+        for (const s of projSets) {
+          const sKey = setCollapseKey(proj.id, s.slug);
+          const isSetCollapsed = !query && collapsedSets.has(sKey);
+          const group = document.createElement("div");
+          group.className = "set-group" + (isSetCollapsed ? " collapsed" : "");
 
-            const row = document.createElement("div");
-            row.className = "ver-row" + (v.id === currentVersionId ? " active" : "");
-            row.onclick = () => selectVersion(v.id);
+          const itemsWrap = document.createElement("div");
+          itemsWrap.className = "set-items";
+          let groupCount = 0;
 
-            const expBadge = (v.exports && v.exports.length > 0) ? " · 배포됨" : "";
-            const qaWarn = v.qa && v.qa.verdict !== "pass" ? " · QA확인" : "";
+          for (const a of (s.assets || [])) {
+            for (const v of (a.versions || [])) {
+              projTotalVers++;
+              totalAllVers++;
+              if (isActiveProj) {
+                versionMap[v.id] = v;
+                assetByVersion[v.id] = a;
+                setByVersion[v.id] = s.slug;
+              }
 
-            const dot = document.createElement("span");
-            dot.className = `ver-dot ${v.review_status}`;
+              const hay = `${proj.name} ${s.slug} ${a.slug} ${v.id}`.toLowerCase();
+              if (query && !hay.includes(query)) continue;
+              groupCount++;
+              projVisibleVers++;
 
-            const main = document.createElement("div");
-            main.className = "ver-main";
-            const nameEl = document.createElement("div");
-            nameEl.className = "ver-name";
-            nameEl.textContent = v.id;
-            const subEl = document.createElement("div");
-            subEl.className = "ver-sub";
-            subEl.textContent = `${a.role}${expBadge}${qaWarn}`;
-            main.append(nameEl, subEl);
+              const row = document.createElement("div");
+              row.className = "ver-row" + (isActiveProj && v.id === currentVersionId ? " active" : "");
+              row.onclick = () => {
+                if (isActiveProj) selectVersion(v.id);
+                else switchProject(proj.id, v.id);
+              };
 
-            const durEl = document.createElement("span");
-            durEl.className = "ver-dur num";
-            durEl.textContent = fmtDur(v.duration_ms);
+              const expBadge = (v.exports && v.exports.length > 0) ? " · 배포됨" : "";
+              const qaWarn = v.qa && v.qa.verdict !== "pass" ? " · QA확인" : "";
 
-            const delBtn = document.createElement("button");
-            delBtn.type = "button";
-            delBtn.className = "del-icon-btn";
-            delBtn.textContent = "×";
-            delBtn.title = `${v.id} 삭제`;
-            delBtn.setAttribute("aria-label", `${v.id} 삭제`);
-            delBtn.onclick = (e) => {
+              const dot = document.createElement("span");
+              dot.className = `ver-dot ${v.review_status}`;
+
+              const main = document.createElement("div");
+              main.className = "ver-main";
+              const nameEl = document.createElement("div");
+              nameEl.className = "ver-name";
+              nameEl.textContent = v.id;
+              const subEl = document.createElement("div");
+              subEl.className = "ver-sub";
+              subEl.textContent = `${a.role}${expBadge}${qaWarn}`;
+              main.append(nameEl, subEl);
+
+              const durEl = document.createElement("span");
+              durEl.className = "ver-dur num";
+              durEl.textContent = fmtDur(v.duration_ms);
+
+              const delBtn = document.createElement("button");
+              delBtn.type = "button";
+              delBtn.className = "del-icon-btn";
+              delBtn.textContent = "×";
+              delBtn.title = `${v.id} 삭제`;
+              delBtn.setAttribute("aria-label", `${v.id} 삭제`);
+              delBtn.onclick = (e) => {
+                e.stopPropagation();
+                deleteVersion(v.id, proj.id);
+              };
+
+              row.append(dot, main, durEl, delBtn);
+              itemsWrap.appendChild(row);
+            }
+          }
+
+          if (groupCount > 0) {
+            visibleSetKeys.push(sKey);
+            const hdr = document.createElement("div");
+            hdr.className = "set-header";
+            hdr.onclick = () => toggleSetCollapse(proj.id, s.slug);
+
+            const left = document.createElement("div");
+            left.className = "set-header-left";
+            const chev = document.createElement("span");
+            chev.className = "set-chevron";
+            chev.textContent = "▾";
+            const titleEl = document.createElement("span");
+            titleEl.className = "set-title";
+            titleEl.textContent = s.slug;
+            titleEl.title = `${s.slug} (${groupCount}개) — 클릭해서 접기/펼치기`;
+            left.append(chev, titleEl);
+
+            const meta = document.createElement("div");
+            meta.className = "set-meta";
+            const cntEl = document.createElement("span");
+            cntEl.className = "set-count num";
+            cntEl.textContent = String(groupCount);
+
+            const setDelBtn = document.createElement("button");
+            setDelBtn.type = "button";
+            setDelBtn.className = "del-icon-btn";
+            setDelBtn.textContent = "×";
+            setDelBtn.title = `'${s.slug}' 그룹 전체 삭제`;
+            setDelBtn.setAttribute("aria-label", `${s.slug} 그룹 삭제`);
+            const capturedCount = groupCount;
+            setDelBtn.onclick = (e) => {
               e.stopPropagation();
-              deleteVersion(v.id);
+              deleteSet(s.slug, capturedCount, proj.id);
             };
+            meta.append(cntEl, setDelBtn);
 
-            row.append(dot, main, durEl, delBtn);
-            itemsWrap.appendChild(row);
+            hdr.append(left, meta);
+            group.append(hdr, itemsWrap);
+            bodyWrap.appendChild(group);
           }
         }
-        if (groupCount > 0) {
-          visibleSlugs.push(s.slug);
-          const hdr = document.createElement("div");
-          hdr.className = "set-header";
-          hdr.onclick = () => toggleSetCollapse(s.slug);
 
-          const left = document.createElement("div");
-          left.className = "set-header-left";
-          const chev = document.createElement("span");
-          chev.className = "set-chevron";
-          chev.textContent = "▾";
-          const titleEl = document.createElement("span");
-          titleEl.className = "set-title";
-          titleEl.textContent = s.slug;
-          titleEl.title = `${s.slug} (${groupCount}개) — 클릭해서 접기/펼치기`;
-          left.append(chev, titleEl);
+        if (query && !projMatchesQuery && projVisibleVers === 0) continue;
 
-          const meta = document.createElement("div");
-          meta.className = "set-meta";
-          const cntEl = document.createElement("span");
-          cntEl.className = "set-count num";
-          cntEl.textContent = String(groupCount);
-
-          const setDelBtn = document.createElement("button");
-          setDelBtn.type = "button";
-          setDelBtn.className = "del-icon-btn";
-          setDelBtn.textContent = "×";
-          setDelBtn.title = `'${s.slug}' 그룹 전체 삭제`;
-          setDelBtn.setAttribute("aria-label", `${s.slug} 그룹 삭제`);
-          const capturedCount = groupCount;
-          setDelBtn.onclick = (e) => {
-            e.stopPropagation();
-            deleteSet(s.slug, capturedCount);
-          };
-          meta.append(cntEl, setDelBtn);
-
-          hdr.append(left, meta);
-          group.append(hdr, itemsWrap);
-          frag.appendChild(group);
+        if (bodyWrap.childNodes.length === 0) {
+          const emptyNote = document.createElement("div");
+          emptyNote.className = "proj-empty";
+          emptyNote.textContent = projTotalVers === 0
+            ? "아직 생성된 사운드가 없습니다."
+            : "일치하는 사운드가 없습니다.";
+          bodyWrap.appendChild(emptyNote);
         }
+
+        const isProjCollapsed = !query && collapsedProjects.has(proj.id);
+        const projEl = document.createElement("div");
+        projEl.className =
+          "proj-group"
+          + (isActiveProj ? " active-proj" : "")
+          + (isProjCollapsed ? " collapsed" : "");
+
+        const pHdr = document.createElement("div");
+        pHdr.className = "proj-header";
+        pHdr.onclick = () => switchProject(proj.id);
+
+        const pLeft = document.createElement("div");
+        pLeft.className = "proj-header-left";
+        const pChev = document.createElement("span");
+        pChev.className = "proj-chevron";
+        pChev.textContent = "▾";
+        pChev.title = "접기 / 펼치기";
+        pChev.onclick = (e) => {
+          e.stopPropagation();
+          toggleProjectCollapse(proj.id);
+        };
+        const pDot = document.createElement("span");
+        pDot.className = "proj-dot";
+        const pName = document.createElement("span");
+        pName.className = "proj-name";
+        pName.textContent = proj.name;
+        pName.title = isActiveProj
+          ? `${proj.name} (현재 작업 프로젝트)`
+          : `${proj.name} — 클릭하여 이 프로젝트로 전환`;
+        pLeft.append(pChev, pDot, pName);
+
+        const pActs = document.createElement("div");
+        pActs.className = "proj-actions";
+        const pCnt = document.createElement("span");
+        pCnt.className = "set-count num";
+        pCnt.textContent = String(projTotalVers);
+
+        const renBtn = document.createElement("button");
+        renBtn.type = "button";
+        renBtn.className = "proj-act-btn";
+        renBtn.textContent = "✎";
+        renBtn.title = "프로젝트 이름 변경";
+        renBtn.onclick = (e) => {
+          e.stopPropagation();
+          renameProjectPrompt(proj.id, proj.name);
+        };
+        pActs.append(pCnt, renBtn);
+
+        if (projects.length > 1) {
+          const delPBtn = document.createElement("button");
+          delPBtn.type = "button";
+          delPBtn.className = "proj-act-btn danger";
+          delPBtn.textContent = "×";
+          delPBtn.title = `'${proj.name}' 프로젝트 삭제`;
+          delPBtn.onclick = (e) => {
+            e.stopPropagation();
+            deleteProjectPrompt(proj.id, proj.name, projTotalVers);
+          };
+          pActs.append(delPBtn);
+        }
+
+        pHdr.append(pLeft, pActs);
+        projEl.append(pHdr, bodyWrap);
+        frag.appendChild(projEl);
       }
 
-      document.getElementById("libCount").textContent = String(totalVers);
+      document.getElementById("libCount").textContent = String(totalAllVers);
       const toggleBtn = document.getElementById("toggleAllSetsBtn");
       if (toggleBtn) {
-        if (visibleSlugs.length === 0) {
+        if (visibleSetKeys.length === 0 && projects.length <= 1) {
           toggleBtn.style.display = "none";
         } else {
           toggleBtn.style.display = "inline-flex";
-          const allCollapsed = visibleSlugs.every(slug => collapsedSets.has(slug));
+          const allCollapsed = visibleSetKeys.length > 0
+            ? visibleSetKeys.every(k => collapsedSets.has(k))
+            : projects.every(p => collapsedProjects.has(p.id));
           toggleBtn.textContent = allCollapsed ? "모두 펼치기" : "모두 접기";
         }
       }
       container.innerHTML = "";
       if (frag.childNodes.length === 0) {
-        container.innerHTML = `<div style="padding:24px 10px; color:var(--text-3); text-align:center; font-size:12px;">${
-          totalVers === 0 ? "아직 생성된 사운드가 없습니다." : "검색 결과가 없습니다."
-        }</div>`;
+        container.innerHTML = `<div style="padding:24px 10px; color:var(--text-3); text-align:center; font-size:12px;">검색 결과가 없습니다.</div>`;
       } else {
         container.appendChild(frag);
       }
@@ -2639,13 +3092,16 @@
     }
 
     async function loadAudioBuffer(versionId) {
-      if (bufferCache[versionId]) return bufferCache[versionId];
+      const cacheKey = `${activeProjectId}::${versionId}`;
+      if (bufferCache[cacheKey]) return bufferCache[cacheKey];
       await ensureAudioCtx();
-      const resp = await fetch(`/api/versions/${encodeURIComponent(versionId)}/audio`);
+      const resp = await fetch(`/api/versions/${encodeURIComponent(versionId)}/audio`, {
+        headers: projectHeaders(),
+      });
       if (!resp.ok) throw new Error(`오디오 로드 실패 (${resp.status})`);
       const arr = await resp.arrayBuffer();
       const buf = await audioCtx.decodeAudioData(arr.slice(0));
-      bufferCache[versionId] = buf;
+      bufferCache[cacheKey] = buf;
       return buf;
     }
 
@@ -3087,8 +3543,9 @@
       if (!currentVersionId) return;
       const wrap = document.getElementById("specWrap");
       if (wrap.style.display === "none") {
-        document.getElementById("specImg").src =
-          `/api/versions/${encodeURIComponent(currentVersionId)}/spectrogram?t=${Date.now()}`;
+        document.getElementById("specImg").src = withProjectQuery(
+          `/api/versions/${encodeURIComponent(currentVersionId)}/spectrogram?t=${Date.now()}`
+        );
         wrap.style.display = "block";
       } else {
         wrap.style.display = "none";
@@ -3253,7 +3710,7 @@
       }
       if (tab === "compliance") {
         try {
-          const resp = await fetch("/api/compliance?fmt=md");
+          const resp = await fetch("/api/compliance?fmt=md", { headers: projectHeaders() });
           document.getElementById("complianceContent").textContent = await resp.text();
         } catch (err) {
           document.getElementById("complianceContent").textContent = "로드 실패: " + err.message;
@@ -3303,7 +3760,7 @@
     function downloadCurrentVersion() {
       if (!currentVersionId) return;
       const a = document.createElement("a");
-      a.href = `/api/versions/${encodeURIComponent(currentVersionId)}/download`;
+      a.href = withProjectQuery(`/api/versions/${encodeURIComponent(currentVersionId)}/download`);
       a.download = "";
       document.body.appendChild(a);
       a.click();
@@ -3321,7 +3778,7 @@
     }
 
     function downloadCompliance(fmt) {
-      window.open(`/api/compliance?fmt=${fmt}`, "_blank");
+      window.open(withProjectQuery(`/api/compliance?fmt=${fmt}`), "_blank");
     }
 
     // Preferences & Hub Modal
@@ -3438,7 +3895,10 @@
     }
 
     function downloadTelemetryBundle() {
-      window.open("/api/preferences/export-telemetry?include_synced=true", "_blank");
+      window.open(
+        withProjectQuery("/api/preferences/export-telemetry?include_synced=true"),
+        "_blank"
+      );
       showToast("익명 학습 데이터(.json) 다운로드 시작");
     }
 

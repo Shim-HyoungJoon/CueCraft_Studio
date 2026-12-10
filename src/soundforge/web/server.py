@@ -35,6 +35,7 @@ from soundforge.core.service import SoundForgeService
 from soundforge.core.storage import BudgetExceededError, IdempotencyConflictError
 from soundforge.providers.base import CommercialPolicyError
 from soundforge.providers.worker_client import WORKER_MODEL_CATALOG
+from soundforge.web.projects import ProjectRegistry
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -42,6 +43,15 @@ STATIC_DIR = Path(__file__).parent / "static"
 class LoginRequest(BaseModel):
     username: str = ""
     password: str = ""
+
+
+class CreateProjectRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=60)
+    genre: str = ""
+
+
+class RenameProjectRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=60)
 
 
 class UpdateBibleRequest(BaseModel):
@@ -454,13 +464,24 @@ def create_web_app(
     )
     login_html = _render_login_html(multi_user=is_multi_user, require_password=require_password)
 
+    project_registry = ProjectRegistry()
+    current_user_root: ContextVar[Path | None] = ContextVar(
+        "cuecraft_current_user_root", default=None
+    )
     current_project_root: ContextVar[Path | None] = ContextVar(
         "cuecraft_current_project_root", default=None
+    )
+    current_project_id: ContextVar[str] = ContextVar(
+        "cuecraft_current_project_id", default="default"
     )
     current_username: ContextVar[str | None] = ContextVar(
         "cuecraft_current_username", default=None
     )
     init_lock = threading.Lock()
+
+    def _has_user_workspace(user_dir: Path) -> bool:
+        agent = user_dir / ".sound-agent"
+        return (agent / "state.sqlite").is_file() or (agent / "projects.json").is_file()
 
     def _ensure_user_workspace(username: str) -> Path:
         assert multi_user_root is not None
@@ -471,9 +492,9 @@ def create_web_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="잘못된 아이디 경로입니다.") from exc
 
-        if not (user_dir / ".sound-agent" / "state.sqlite").is_file():
+        if not _has_user_workspace(user_dir):
             with init_lock:
-                if not (user_dir / ".sound-agent" / "state.sqlite").is_file():
+                if not _has_user_workspace(user_dir):
                     user_dir.mkdir(parents=True, exist_ok=True)
                     SoundForgeService.init_project(
                         user_dir,
@@ -498,8 +519,15 @@ def create_web_app(
     @web_app.middleware("http")
     async def auth_and_persist_middleware(request: Request, call_next: Any) -> Response:
         path = request.url.path
+        user_root_tok = None
         root_tok = None
+        pid_tok = None
         user_tok = None
+        is_public_path = path in ("/api/auth/login", "/api/auth/logout", "/api/healthz") or (
+            path in _PUBLIC_STATIC_ICONS
+        )
+        effective_user_root = project_root
+
         if (
             auth_enabled
             and path not in ("/api/auth/login", "/api/healthz")
@@ -514,8 +542,7 @@ def create_web_app(
                             status_code=401, content={"detail": "Authentication required."}
                         )
                     return HTMLResponse(login_html, status_code=200)
-                user_dir = _ensure_user_workspace(username)
-                root_tok = current_project_root.set(user_dir)
+                effective_user_root = _ensure_user_workspace(username)
                 user_tok = current_username.set(username)
             elif effective_password:
                 if not cookie_val or not hmac.compare_digest(cookie_val, expected_token):
@@ -525,11 +552,28 @@ def create_web_app(
                         )
                     return HTMLResponse(login_html, status_code=200)
 
+        if not is_public_path:
+            user_root_tok = current_user_root.set(effective_user_root)
+            req_pid = (
+                request.headers.get("x-cuecraft-project")
+                or request.query_params.get("project_id")
+                or ""
+            ).strip()
+            resolved_pid, resolved_dir = project_registry.resolve_project(
+                effective_user_root, req_pid or None
+            )
+            root_tok = current_project_root.set(resolved_dir)
+            pid_tok = current_project_id.set(resolved_pid)
+
         try:
             response = await call_next(request)
         finally:
+            if user_root_tok is not None:
+                current_user_root.reset(user_root_tok)
             if root_tok is not None:
                 current_project_root.reset(root_tok)
+            if pid_tok is not None:
+                current_project_id.reset(pid_tok)
             if user_tok is not None:
                 current_username.reset(user_tok)
 
@@ -544,6 +588,9 @@ def create_web_app(
             except Exception:
                 pass
         return response
+
+    def _user_root() -> Path:
+        return current_user_root.get() or project_root
 
     def _svc() -> SoundForgeService:
         return SoundForgeService.open(current_project_root.get() or project_root)
@@ -649,6 +696,60 @@ def create_web_app(
         html_path = STATIC_DIR / "index.html"
         return HTMLResponse(html_path.read_text(encoding="utf-8"))
 
+    @web_app.get("/api/projects")
+    def list_projects() -> dict[str, Any]:
+        active_id, projects = project_registry.list_projects_with_trees(_user_root())
+        return {
+            "active_project_id": current_project_id.get() or active_id,
+            "projects": projects,
+        }
+
+    @web_app.post("/api/projects")
+    def create_project(req: CreateProjectRequest) -> dict[str, Any]:
+        uname = current_username.get() or "local"
+
+        def _init_cb(proj_dir: Path) -> None:
+            if on_init_user_workspace is not None:
+                on_init_user_workspace(proj_dir, uname)
+
+        try:
+            entry = project_registry.create_project(
+                _user_root(),
+                req.name,
+                genre=req.genre,
+                init_callback=_init_cb,
+            )
+            return {"project": entry, "active_project_id": entry["id"]}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @web_app.post("/api/projects/{project_id}/select")
+    def select_project(project_id: str) -> dict[str, Any]:
+        try:
+            entry = project_registry.select_project(_user_root(), project_id)
+            return {"active_project_id": entry["id"], "project": entry}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @web_app.patch("/api/projects/{project_id}")
+    def rename_project(project_id: str, req: RenameProjectRequest) -> dict[str, Any]:
+        try:
+            entry = project_registry.rename_project(_user_root(), project_id, req.name)
+            return {"project": entry}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @web_app.delete("/api/projects/{project_id}")
+    def delete_project(project_id: str) -> dict[str, Any]:
+        try:
+            return project_registry.delete_project(_user_root(), project_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @web_app.get("/api/state")
     def get_state() -> dict[str, Any]:
         svc = _svc()
@@ -656,6 +757,7 @@ def create_web_app(
         config = svc.get_config()
         budget = svc.get_budget_summary()
         tree = svc.list_versions()
+        active_id, projects = project_registry.list_projects_with_trees(_user_root())
         worker_ok = False
         try:
             url = f"{config.worker.worker_url.rstrip('/')}/health"
@@ -669,6 +771,8 @@ def create_web_app(
 
         return {
             "project_root": str(svc.paths.root),
+            "active_project_id": current_project_id.get() or active_id,
+            "projects": projects,
             "hosted_mode": is_hosted,
             "auth_enabled": auth_enabled,
             "multi_user": is_multi_user,

@@ -471,6 +471,7 @@ class SoundForgeService:
     def update_audio_bible(
         self,
         *,
+        project_name: str | None = None,
         genre: str | None = None,
         tone_keywords: list[str] | None = None,
         materials_and_instruments: list[str] | None = None,
@@ -481,6 +482,8 @@ class SoundForgeService:
     ) -> AudioBible:
         bible = self.get_audio_bible()
         updates: dict[str, Any] = {}
+        if project_name is not None and project_name.strip():
+            updates["project_name"] = project_name.strip()
         if genre is not None:
             updates["genre"] = genre
         if tone_keywords is not None:
