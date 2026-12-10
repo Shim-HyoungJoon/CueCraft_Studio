@@ -1075,6 +1075,7 @@
       <button class="ghost sm" onclick="document.getElementById('uploadModal').showModal()">+ 업로드</button>
       <button class="ghost sm" id="prefsBtn" onclick="openPrefsModal()">취향 학습 (0)</button>
       <button class="ghost sm" onclick="openSettingsModal('bible')">설정</button>
+      <span id="userBadge" class="status-chip" style="display:none; cursor:default;" title="현재 로그인 사용자"></span>
       <button class="ghost sm" id="logoutBtn" style="display:none;" onclick="logoutStudio()" title="로그아웃">로그아웃</button>
       <button class="ghost icon-btn" onclick="refreshState()" title="새로고침">↻</button>
     </div>
@@ -1681,17 +1682,27 @@
     let assetByVersion = {};
     let setByVersion = {};
     const COLLAPSED_STORAGE_KEY = "cuecraft_collapsed_sets";
-    let collapsedSets = (() => {
+    let loadedCollapsedUserKey = null;
+    function getCollapsedStorageKey() {
+      const u = appState && appState.current_user ? String(appState.current_user) : "";
+      return u ? `${COLLAPSED_STORAGE_KEY}:${u}` : COLLAPSED_STORAGE_KEY;
+    }
+    function loadCollapsedSets() {
+      const key = getCollapsedStorageKey();
+      if (loadedCollapsedUserKey === key) return;
+      loadedCollapsedUserKey = key;
       try {
-        const saved = JSON.parse(localStorage.getItem(COLLAPSED_STORAGE_KEY) || "[]");
-        return new Set(Array.isArray(saved) ? saved : []);
+        const saved = JSON.parse(localStorage.getItem(key) || "[]");
+        collapsedSets = new Set(Array.isArray(saved) ? saved : []);
       } catch {
-        return new Set();
+        collapsedSets = new Set();
       }
-    })();
+    }
+    let collapsedSets = new Set();
+    loadCollapsedSets();
     function saveCollapsedSets() {
       try {
-        localStorage.setItem(COLLAPSED_STORAGE_KEY, JSON.stringify([...collapsedSets]));
+        localStorage.setItem(getCollapsedStorageKey(), JSON.stringify([...collapsedSets]));
       } catch {}
     }
     let selectedFeedbackTags = new Set();
@@ -2169,6 +2180,7 @@
     async function refreshState(selectVersionId = null) {
       try {
         appState = await api("/api/state");
+        loadCollapsedSets();
         renderHeader();
         renderSelects();
         renderTree();
@@ -2216,6 +2228,16 @@
       } else {
         dot.className = "status-dot";
         lbl.textContent = "Worker 오프라인";
+      }
+
+      const userBadge = document.getElementById("userBadge");
+      if (userBadge) {
+        if (appState.current_user) {
+          userBadge.textContent = `👤 ${appState.current_user}`;
+          userBadge.style.display = "inline-flex";
+        } else {
+          userBadge.style.display = "none";
+        }
       }
 
       const logoutBtn = document.getElementById("logoutBtn");

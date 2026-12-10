@@ -32,6 +32,7 @@ import os
 import random
 import sys
 import tempfile
+import threading
 import types
 from pathlib import Path
 from typing import Any
@@ -499,10 +500,27 @@ def web():
 
     project_root = Path(DATA_MOUNT) / "project"
     project_root.mkdir(parents=True, exist_ok=True)
+    users_root = Path(DATA_MOUNT) / "users"
+    users_root.mkdir(parents=True, exist_ok=True)
     Path(os.environ["SOUNDFORGE_HOME"]).mkdir(parents=True, exist_ok=True)
 
     from soundforge.core.service import SoundForgeService
     from soundforge.web.server import create_web_app
+
+    commit_lock = threading.Lock()
+
+    def _safe_commit() -> None:
+        with commit_lock:
+            data_volume.commit()
+
+    def _configure_modal_worker(target_root: Path) -> None:
+        svc = SoundForgeService.open(target_root)
+        svc.update_worker_config(
+            mode="remote",
+            worker_url="http://modal-gpu.internal",
+            sfx_provider="stable_audio_open_small",
+            bgm_provider="ace_step_1_5",
+        )
 
     if not (project_root / ".sound-agent" / "state.sqlite").is_file():
         SoundForgeService.init_project(
@@ -511,19 +529,18 @@ def web():
             default_preset="unity_3d_sfx",
         )
 
-    svc = SoundForgeService.open(project_root)
-    svc.update_worker_config(
-        mode="remote",
-        worker_url="http://modal-gpu.internal",
-        sfx_provider="stable_audio_open_small",
-        bgm_provider="ace_step_1_5",
-    )
-    data_volume.commit()
+    _configure_modal_worker(project_root)
+    _safe_commit()
+
+    def _init_user_workspace(user_root: Path, _username: str) -> None:
+        _configure_modal_worker(user_root)
 
     gpu_client = _build_modal_gpu_client(CueCraftGpuWorker())
     return create_web_app(
         project_root,
         worker_http_client=gpu_client,
         hosted_mode=True,
-        on_state_mutated=data_volume.commit,
+        on_state_mutated=_safe_commit,
+        multi_user_root=users_root,
+        on_init_user_workspace=_init_user_workspace,
     )

@@ -462,6 +462,7 @@ def test_6_gdd_upload_docx_pptx_gemini_analysis_and_web_api(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("SOUNDFORGE_HOME", str(tmp_path / "sf_home"))
+    monkeypatch.setattr("soundforge.core.gdd.load_dotenv_file", lambda *a, **kw: None)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
 

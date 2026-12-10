@@ -12,8 +12,11 @@ import hmac
 import json
 import math
 import os
+import re
 import tempfile
+import threading
 from collections.abc import Callable
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Literal
 
@@ -37,6 +40,7 @@ STATIC_DIR = Path(__file__).parent / "static"
 
 
 class LoginRequest(BaseModel):
+    username: str = ""
     password: str = ""
 
 
@@ -208,45 +212,111 @@ def _compute_waveform_peaks(audio_path: Path, buckets: int = 360) -> dict[str, A
 
 
 _AUTH_COOKIE_NAME = "cuecraft_auth"
+_USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,23}$")
 
-_LOGIN_HTML = """<!DOCTYPE html>
+
+def _normalize_username(raw: str) -> str:
+    cleaned = raw.strip().lower()
+    if not _USERNAME_RE.match(cleaned):
+        raise ValueError(
+            "아이디는 영문 소문자·숫자로 시작하는 2~24자(영문, 숫자, -, _)만 사용할 수 있습니다."
+        )
+    return cleaned
+
+
+def _parse_studio_users(raw: str) -> dict[str, str]:
+    users: dict[str, str] = {}
+    for entry in raw.split(","):
+        item = entry.strip()
+        if not item or ":" not in item:
+            continue
+        uname_raw, pw = item.split(":", 1)
+        try:
+            uname = _normalize_username(uname_raw)
+        except ValueError:
+            continue
+        if pw.strip():
+            users[uname] = pw.strip()
+    return users
+
+
+def _render_login_html(*, multi_user: bool, require_password: bool = True) -> str:
+    subtitle = (
+        "본인 아이디와 팀 비밀번호를 입력하면 나만의 독립 작업 공간으로 입장합니다."
+        if multi_user and require_password
+        else (
+            "본인 아이디를 입력하면 나만의 독립 작업 공간으로 입장합니다."
+            if multi_user
+            else "팀 전용 접속 비밀번호를 입력하면 AI 게임 사운드 스튜디오로 입장합니다."
+        )
+    )
+    user_field = (
+        """    <label class="lbl" for="uname">아이디 (닉네임)</label>
+    <input id="uname" type="text" autocomplete="username"
+           placeholder="예: shj, minsu (영문·숫자 2~24자)" autofocus required />
+"""
+        if multi_user
+        else ""
+    )
+    pw_autofocus = "" if multi_user else " autofocus"
+    pw_field = (
+        f"""    <label class="lbl" for="pw">팀 비밀번호</label>
+    <input id="pw" type="password" autocomplete="current-password"
+           placeholder="팀 비밀번호 입력"{pw_autofocus} required />
+"""
+        if require_password
+        else ""
+    )
+    hint_block = (
+        """    <div class="hint">
+      같은 아이디로 다시 로그인하면 내가 만든 사운드·기획서·취향 학습 기록이 그대로 유지됩니다.
+    </div>
+"""
+        if multi_user
+        else ""
+    )
+    return f"""<!DOCTYPE html>
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CueCraft Studio — 팀 로그인</title>
   <style>
-    :root { color-scheme: dark; }
-    * { box-sizing: border-box; }
-    body {
+    :root {{ color-scheme: dark; }}
+    * {{ box-sizing: border-box; }}
+    body {{
       margin: 0; min-height: 100vh; display: grid; place-items: center;
       background: #09090b; color: #f4f4f5;
       font-family: "Pretendard Variable", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
-    }
-    .card {
-      width: min(380px, 92vw); padding: 28px; border-radius: 16px;
+    }}
+    .card {{
+      width: min(390px, 92vw); padding: 28px; border-radius: 16px;
       background: #111114; border: 1px solid rgba(255,255,255,0.1);
       box-shadow: 0 24px 60px rgba(0,0,0,0.55);
-    }
-    .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
-    .logo {
+    }}
+    .brand {{ display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }}
+    .logo {{
       width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
       background: linear-gradient(135deg, #f4f4f5 0%, #a5b4fc 100%); color: #09090b;
-    }
-    h1 { font-size: 16px; margin: 0; font-weight: 650; letter-spacing: -0.02em; }
-    p { font-size: 12.5px; color: #b8b8c2; margin: 0 0 18px; line-height: 1.5; }
-    input {
+    }}
+    h1 {{ font-size: 16px; margin: 0; font-weight: 650; letter-spacing: -0.02em; }}
+    p {{ font-size: 12.5px; color: #b8b8c2; margin: 0 0 18px; line-height: 1.5; }}
+    .lbl {{ display: block; font-size: 11.5px; color: #a1a1aa; margin: 0 0 6px; font-weight: 500; }}
+    input {{
       width: 100%; padding: 10px 12px; border-radius: 9px; font-size: 13.5px;
       background: #18181c; color: #f4f4f5; border: 1px solid rgba(255,255,255,0.14);
       outline: none; margin-bottom: 12px;
-    }
-    input:focus { border-color: rgba(129,140,248,0.75); }
-    button {
+    }}
+    input:focus {{ border-color: rgba(129,140,248,0.75); }}
+    button {{
       width: 100%; padding: 10px 14px; border-radius: 9px; font-size: 13px; font-weight: 600;
-      background: #f4f4f5; color: #09090b; border: none; cursor: pointer;
-    }
-    button:hover { background: #e4e4e7; }
-    #err { color: #fb7185; font-size: 12px; min-height: 18px; margin-top: 10px; }
+      background: #f4f4f5; color: #09090b; border: none; cursor: pointer; margin-top: 2px;
+    }}
+    button:hover {{ background: #e4e4e7; }}
+    .hint {{ font-size: 11.5px; color: #8c8c96; margin-top: 12px; line-height: 1.45; }}
+    #err {{
+      color: #fb7185; font-size: 12px; min-height: 18px; margin-top: 10px; line-height: 1.4;
+    }}
   </style>
 </head>
 <body>
@@ -260,24 +330,51 @@ _LOGIN_HTML = """<!DOCTYPE html>
       </div>
       <h1>CueCraft Studio</h1>
     </div>
-    <p>팀 전용 접속 비밀번호를 입력하면 AI 게임 사운드 스튜디오로 입장합니다.</p>
-    <input id="pw" type="password" placeholder="팀 비밀번호 입력" autofocus required />
-    <button type="submit">입장하기</button>
-    <div id="err"></div>
+    <p>{subtitle}</p>
+{user_field}{pw_field}    <button type="submit">입장하기</button>
+{hint_block}    <div id="err"></div>
   </form>
   <script>
-    async function submitLogin(e) {
+    const MULTI_USER = {"true" if multi_user else "false"};
+    (function initLoginForm() {{
+      if (!MULTI_USER) return;
+      try {{
+        const saved = localStorage.getItem("cuecraft_last_user");
+        const u = document.getElementById("uname");
+        if (saved && u) {{
+          u.value = saved;
+          const p = document.getElementById("pw");
+          if (p) p.focus();
+        }}
+      }} catch {{}}
+    }})();
+    async function submitLogin(e) {{
       e.preventDefault();
       const err = document.getElementById("err");
       err.textContent = "";
-      const resp = await fetch("/api/auth/login", {
+      const uEl = document.getElementById("uname");
+      const pEl = document.getElementById("pw");
+      const username = uEl ? uEl.value.trim() : "";
+      const password = pEl ? pEl.value : "";
+      const resp = await fetch("/api/auth/login", {{
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password: document.getElementById("pw").value }),
-      });
-      if (resp.ok) { window.location.href = "/"; }
-      else { err.textContent = "비밀번호가 올바르지 않습니다."; }
-    }
+        headers: {{ "Content-Type": "application/json" }},
+        body: JSON.stringify({{ username, password }}),
+      }});
+      if (resp.ok) {{
+        if (MULTI_USER && username) {{
+          try {{ localStorage.setItem("cuecraft_last_user", username.toLowerCase()); }} catch {{}}
+        }}
+        window.location.href = "/";
+      }} else {{
+        let msg = "로그인 정보를 확인해주세요.";
+        try {{
+          const data = await resp.json();
+          if (data && data.detail) msg = data.detail;
+        }} catch {{}}
+        err.textContent = msg;
+      }}
+    }}
   </script>
 </body>
 </html>"""
@@ -291,6 +388,27 @@ def _auth_token_for(password: str) -> str:
     ).hexdigest()
 
 
+def _make_user_token(secret: str, username: str) -> str:
+    sig = hmac.new(
+        secret.encode("utf-8"),
+        f"cuecraft-user-v2:{username}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
+    return f"{username}.{sig}"
+
+
+def _verify_user_token(secret: str, cookie_val: str) -> str | None:
+    if not cookie_val or "." not in cookie_val:
+        return None
+    username, _sig = cookie_val.split(".", 1)
+    if not _USERNAME_RE.match(username):
+        return None
+    expected = _make_user_token(secret, username)
+    if hmac.compare_digest(cookie_val, expected):
+        return username
+    return None
+
+
 def create_web_app(
     project_root: Path,
     *,
@@ -298,8 +416,11 @@ def create_web_app(
     hosted_mode: bool | None = None,
     access_password: str | None = None,
     on_state_mutated: Callable[[], None] | None = None,
+    multi_user_root: Path | None = None,
+    on_init_user_workspace: Callable[[Path, str], None] | None = None,
+    user_passwords: dict[str, str] | None = None,
 ) -> FastAPI:
-    """Create the CueCraft Studio FastAPI application bound to project_root."""
+    """Create the CueCraft Studio FastAPI application bound to project_root (or per-user dirs)."""
     is_hosted = (
         hosted_mode
         if hosted_mode is not None
@@ -310,7 +431,56 @@ def create_web_app(
         if access_password is not None
         else os.environ.get("STUDIO_PASSWORD", "")
     ).strip()
+    effective_user_map = (
+        dict(user_passwords)
+        if user_passwords is not None
+        else _parse_studio_users(os.environ.get("STUDIO_USERS", ""))
+    )
+    is_multi_user = multi_user_root is not None
+    require_password = bool(effective_password or effective_user_map)
+    auth_enabled = bool(is_multi_user or require_password)
     expected_token = _auth_token_for(effective_password) if effective_password else ""
+    signing_secret = (
+        effective_password
+        or "|".join(f"{k}={v}" for k, v in sorted(effective_user_map.items()))
+        or os.environ.get("STUDIO_COOKIE_SECRET", "cuecraft-multi-user-session-secret")
+    )
+    login_html = _render_login_html(multi_user=is_multi_user, require_password=require_password)
+
+    current_project_root: ContextVar[Path | None] = ContextVar(
+        "cuecraft_current_project_root", default=None
+    )
+    current_username: ContextVar[str | None] = ContextVar(
+        "cuecraft_current_username", default=None
+    )
+    init_lock = threading.Lock()
+
+    def _ensure_user_workspace(username: str) -> Path:
+        assert multi_user_root is not None
+        base = multi_user_root.resolve()
+        user_dir = (base / username).resolve()
+        try:
+            user_dir.relative_to(base)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="잘못된 아이디 경로입니다.") from exc
+
+        if not (user_dir / ".sound-agent" / "state.sqlite").is_file():
+            with init_lock:
+                if not (user_dir / ".sound-agent" / "state.sqlite").is_file():
+                    user_dir.mkdir(parents=True, exist_ok=True)
+                    SoundForgeService.init_project(
+                        user_dir,
+                        project_name=f"CueCraft · {username}",
+                        default_preset="unity_3d_sfx",
+                    )
+                    if on_init_user_workspace is not None:
+                        on_init_user_workspace(user_dir, username)
+                    if on_state_mutated is not None:
+                        try:
+                            on_state_mutated()
+                        except Exception:
+                            pass
+        return user_dir
 
     web_app = FastAPI(
         title="CueCraft Studio",
@@ -321,16 +491,37 @@ def create_web_app(
     @web_app.middleware("http")
     async def auth_and_persist_middleware(request: Request, call_next: Any) -> Response:
         path = request.url.path
-        if effective_password and path not in ("/api/auth/login", "/api/healthz"):
+        root_tok = None
+        user_tok = None
+        if auth_enabled and path not in ("/api/auth/login", "/api/healthz"):
             cookie_val = request.cookies.get(_AUTH_COOKIE_NAME, "")
-            if not cookie_val or not hmac.compare_digest(cookie_val, expected_token):
-                if path.startswith("/api/"):
-                    return JSONResponse(
-                        status_code=401, content={"detail": "Authentication required."}
-                    )
-                return HTMLResponse(_LOGIN_HTML, status_code=200)
+            if is_multi_user:
+                username = _verify_user_token(signing_secret, cookie_val)
+                if not username:
+                    if path.startswith("/api/"):
+                        return JSONResponse(
+                            status_code=401, content={"detail": "Authentication required."}
+                        )
+                    return HTMLResponse(login_html, status_code=200)
+                user_dir = _ensure_user_workspace(username)
+                root_tok = current_project_root.set(user_dir)
+                user_tok = current_username.set(username)
+            elif effective_password:
+                if not cookie_val or not hmac.compare_digest(cookie_val, expected_token):
+                    if path.startswith("/api/"):
+                        return JSONResponse(
+                            status_code=401, content={"detail": "Authentication required."}
+                        )
+                    return HTMLResponse(login_html, status_code=200)
 
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        finally:
+            if root_tok is not None:
+                current_project_root.reset(root_tok)
+            if user_tok is not None:
+                current_username.reset(user_tok)
+
         if (
             on_state_mutated is not None
             and request.method in ("POST", "PUT", "PATCH", "DELETE")
@@ -344,29 +535,64 @@ def create_web_app(
         return response
 
     def _svc() -> SoundForgeService:
-        return SoundForgeService.open(project_root)
+        return SoundForgeService.open(current_project_root.get() or project_root)
 
     @web_app.get("/api/healthz")
     def healthz() -> dict[str, Any]:
         return {
             "status": "ok",
             "hosted_mode": is_hosted,
-            "auth_enabled": bool(effective_password),
+            "auth_enabled": auth_enabled,
+            "multi_user": is_multi_user,
         }
 
     @web_app.post("/api/auth/login")
     def auth_login(req: LoginRequest, request: Request) -> JSONResponse:
-        if not effective_password:
+        if not auth_enabled:
             return JSONResponse({"authenticated": True})
-        if not hmac.compare_digest(req.password, effective_password):
-            raise HTTPException(status_code=401, detail="Invalid password.")
-        resp = JSONResponse({"authenticated": True})
+
         is_https = request.url.scheme == "https" or (
             request.headers.get("x-forwarded-proto", "").lower() == "https"
         )
+
+        if is_multi_user:
+            try:
+                username = _normalize_username(req.username)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+            if effective_user_map:
+                user_pw = effective_user_map.get(username)
+                if user_pw is not None:
+                    if not hmac.compare_digest(req.password, user_pw):
+                        raise HTTPException(
+                            status_code=401, detail="비밀번호가 올바르지 않습니다."
+                        )
+                elif effective_password:
+                    if not hmac.compare_digest(req.password, effective_password):
+                        raise HTTPException(
+                            status_code=401, detail="비밀번호가 올바르지 않습니다."
+                        )
+                else:
+                    raise HTTPException(
+                        status_code=401,
+                        detail="등록되지 않은 아이디이거나 비밀번호가 올바르지 않습니다.",
+                    )
+            elif effective_password and not hmac.compare_digest(req.password, effective_password):
+                raise HTTPException(status_code=401, detail="비밀번호가 올바르지 않습니다.")
+
+            _ensure_user_workspace(username)
+            cookie_val = _make_user_token(signing_secret, username)
+            resp = JSONResponse({"authenticated": True, "username": username})
+        else:
+            if not hmac.compare_digest(req.password, effective_password):
+                raise HTTPException(status_code=401, detail="비밀번호가 올바르지 않습니다.")
+            cookie_val = expected_token
+            resp = JSONResponse({"authenticated": True})
+
         resp.set_cookie(
             key=_AUTH_COOKIE_NAME,
-            value=expected_token,
+            value=cookie_val,
             httponly=True,
             samesite="lax",
             secure=is_https,
@@ -407,7 +633,9 @@ def create_web_app(
         return {
             "project_root": str(svc.paths.root),
             "hosted_mode": is_hosted,
-            "auth_enabled": bool(effective_password),
+            "auth_enabled": auth_enabled,
+            "multi_user": is_multi_user,
+            "current_user": current_username.get(),
             "audio_bible": bible.model_dump(mode="json"),
             "config": config.model_dump(mode="json"),
             "budget": budget.model_dump(mode="json"),

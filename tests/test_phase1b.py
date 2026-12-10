@@ -523,6 +523,7 @@ def test_6_hosted_mode_password_auth_download_and_modal_studio_syntax(tmp_path: 
     assert "CueCraftGpuWorker" in studio_src
     assert "_build_modal_gpu_client" in studio_src
     assert "data_volume.commit" in studio_src
+    assert "multi_user_root" in studio_src
 
     # 2. Verify hosted mode, team password cookie auth, download endpoint, and mutation hook
     project_root = tmp_path / "HostedTeamStudio"
@@ -547,7 +548,12 @@ def test_6_hosted_mode_password_auth_download_and_modal_studio_syntax(tmp_path: 
             # Public healthz works without auth
             r_hz = client.get("/api/healthz")
             assert r_hz.status_code == 200
-            assert r_hz.json() == {"status": "ok", "hosted_mode": True, "auth_enabled": True}
+            assert r_hz.json() == {
+                "status": "ok",
+                "hosted_mode": True,
+                "auth_enabled": True,
+                "multi_user": False,
+            }
 
             # Unauthenticated browser gets login screen; API gets 401
             r_login_page = client.get("/")
@@ -595,3 +601,171 @@ def test_6_hosted_mode_password_auth_download_and_modal_studio_syntax(tmp_path: 
             r_out = client.post("/api/auth/logout")
             assert r_out.status_code == 200
             assert client.get("/api/state").status_code == 401
+
+
+def test_7_multi_user_workspace_isolation_and_signed_cookie_auth(tmp_path: Path) -> None:
+    default_root = tmp_path / "DefaultShared"
+    users_root = tmp_path / "UsersRoot"
+    SoundForgeService.init_project(default_root, genre="Shared")
+
+    inited_users: list[str] = []
+    commits: list[int] = []
+
+    def _on_init(user_dir: Path, username: str) -> None:
+        inited_users.append(username)
+        svc = SoundForgeService.open(user_dir)
+        svc.update_worker_config(
+            mode="remote",
+            worker_url="http://127.0.0.1:8100",
+            sfx_provider="stable_audio_open_small",
+            bgm_provider="ace_step_1_5",
+        )
+
+    with _make_worker_http_client() as worker_client:
+        web_app = create_web_app(
+            default_root,
+            worker_http_client=worker_client,
+            hosted_mode=True,
+            access_password="team_ratio",
+            on_state_mutated=lambda: commits.append(1),
+            multi_user_root=users_root,
+            on_init_user_workspace=_on_init,
+        )
+
+        with TestClient(web_app) as client_a, TestClient(web_app) as client_b:
+            # 1. Healthz & login page show multi-user mode
+            r_hz = client_a.get("/api/healthz")
+            assert r_hz.status_code == 200
+            assert r_hz.json() == {
+                "status": "ok",
+                "hosted_mode": True,
+                "auth_enabled": True,
+                "multi_user": True,
+            }
+            r_login = client_a.get("/")
+            assert r_login.status_code == 200
+            assert 'id="uname"' in r_login.text
+            assert 'id="pw"' in r_login.text
+            assert client_a.get("/api/state").status_code == 401
+
+            # 2. Invalid usernames & wrong passwords are rejected
+            for bad_name in ("", "a", "../etc", "한글닉", "bad user"):
+                r_bad_u = client_a.post(
+                    "/api/auth/login", json={"username": bad_name, "password": "team_ratio"}
+                )
+                assert r_bad_u.status_code == 400
+            r_bad_pw = client_a.post(
+                "/api/auth/login", json={"username": "alice", "password": "wrong"}
+            )
+            assert r_bad_pw.status_code == 401
+
+            # 3. Forged cookies are rejected
+            client_a.cookies.set("cuecraft_auth", "alice.0000deadbeef")
+            assert client_a.get("/api/state").status_code == 401
+            client_a.cookies.clear()
+
+            # 4. Alice logs in (uppercase normalized to lowercase), creates audio + bible + GDD
+            r_la = client_a.post(
+                "/api/auth/login", json={"username": "Alice", "password": "team_ratio"}
+            )
+            assert r_la.status_code == 200
+            assert r_la.json() == {"authenticated": True, "username": "alice"}
+            assert inited_users == ["alice"]
+
+            alice_cookie = client_a.cookies.get("cuecraft_auth") or ""
+            assert alice_cookie.startswith("alice.")
+            # Tampering username prefix with Alice's signature must fail
+            tampered_sig = alice_cookie.split(".", 1)[1]
+            client_b.cookies.set("cuecraft_auth", f"bob.{tampered_sig}")
+            assert client_b.get("/api/state").status_code == 401
+            client_b.cookies.clear()
+
+            # Alice ingests a sound, edits Audio Bible, uploads GDD doc
+            wav_bytes = _tiny_valid_wav_bytes(freq_hz=660.0, duration_sec=0.35)
+            r_ing = client_a.post(
+                "/api/ingest",
+                files={"file": ("alice_sword.wav", wav_bytes, "audio/wav")},
+                data={
+                    "set_slug": "alice_sword",
+                    "asset_slug": "alice_sword_01",
+                    "preset_id": "unity_3d_sfx",
+                },
+            )
+            assert r_ing.status_code == 200
+            alice_ver_id = r_ing.json()["version"]["id"]
+
+            r_bib = client_a.put(
+                "/api/bible",
+                json={"genre": "Dark Wuxia Action", "tone_keywords": ["metallic", "gritty"]},
+            )
+            assert r_bib.status_code == 200
+
+            r_doc = client_a.post(
+                "/api/profile/docs",
+                files={
+                    "file": (
+                        "wuxia_gdd.md",
+                        b"# Wuxia GDD\nDark martial arts.",
+                        "text/markdown",
+                    )
+                },
+            )
+            assert r_doc.status_code == 200
+
+            # 5. Bob logs in and must see a completely clean, isolated workspace
+            r_lb = client_b.post(
+                "/api/auth/login", json={"username": "bob", "password": "team_ratio"}
+            )
+            assert r_lb.status_code == 200
+            assert r_lb.json() == {"authenticated": True, "username": "bob"}
+            assert inited_users == ["alice", "bob"]
+
+            st_b = client_b.get("/api/state").json()
+            assert st_b["current_user"] == "bob"
+            assert st_b["multi_user"] is True
+            assert st_b["tree"]["sets"] == []
+            assert st_b["audio_bible"]["genre"] != "Dark Wuxia Action"
+            assert st_b["audio_bible"]["project_name"] == "CueCraft · bob"
+            assert client_b.get("/api/profile/docs").json()["docs"] == []
+
+            # Bob cannot download or delete Alice's version
+            assert client_b.get(f"/api/versions/{alice_ver_id}/download").status_code == 404
+            assert client_b.delete(f"/api/versions/{alice_ver_id}").status_code == 404
+
+            # 6. Alice still sees her full workspace intact
+            st_a = client_a.get("/api/state").json()
+            assert st_a["current_user"] == "alice"
+            assert len(st_a["tree"]["sets"]) == 1
+            assert st_a["tree"]["sets"][0]["slug"] == "alice_sword"
+            assert st_a["audio_bible"]["genre"] == "Dark Wuxia Action"
+            assert len(client_a.get("/api/profile/docs").json()["docs"]) == 1
+            assert (users_root / "alice" / ".sound-agent" / "state.sqlite").is_file()
+            assert (users_root / "bob" / ".sound-agent" / "state.sqlite").is_file()
+            assert len(commits) >= 4
+
+    # 7. Optional per-user password map (STUDIO_USERS style) restricts unlisted users
+    per_user_app = create_web_app(
+        default_root,
+        hosted_mode=True,
+        access_password="",
+        multi_user_root=tmp_path / "StrictUsers",
+        user_passwords={"carol": "carol_pw_1"},
+    )
+    with TestClient(per_user_app) as client_c:
+        assert (
+            client_c.post(
+                "/api/auth/login", json={"username": "dave", "password": "carol_pw_1"}
+            ).status_code
+            == 401
+        )
+        assert (
+            client_c.post(
+                "/api/auth/login", json={"username": "carol", "password": "wrong"}
+            ).status_code
+            == 401
+        )
+        r_ok_c = client_c.post(
+            "/api/auth/login", json={"username": "carol", "password": "carol_pw_1"}
+        )
+        assert r_ok_c.status_code == 200
+        assert client_c.get("/api/state").json()["current_user"] == "carol"
