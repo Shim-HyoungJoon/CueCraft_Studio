@@ -21,9 +21,12 @@ venv/
 .sound-agent/workspace/
 studio_workspace/
 
-# Local planning & spec docs (kept local-only, excluded from GitHub)
-docs/PRD.md
-docs/TECH_SPEC_*.md
+# Local tests, docs, and non-essential tooling (kept local-only, excluded from GitHub)
+tests/
+docs/
+.github/
+deploy/modal_worker.py
+deploy/hub_server.py
 
 # OS / Editor
 .DS_Store
