@@ -589,16 +589,21 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      width: 14px;
-      height: 14px;
-      font-size: 10px;
-      color: var(--text-3);
-      border-radius: 4px;
+      width: 20px;
+      height: 20px;
+      font-size: 12px;
+      color: var(--text-2);
+      border-radius: 5px;
       flex-shrink: 0;
-      transition: transform 0.14s ease, background 0.12s;
+      cursor: pointer;
+      transition: transform 0.14s ease, background 0.12s, color 0.12s;
     }
-    .ver-chevron:hover { background: rgba(255, 255, 255, 0.09); color: var(--text); }
+    .ver-chevron:hover { background: rgba(255, 255, 255, 0.12); color: var(--text); }
     .ver-node.collapsed > .ver-row .ver-chevron { transform: rotate(-90deg); }
+    .ver-node.collapsed.has-active-child > .ver-row {
+      border-color: rgba(129, 140, 248, 0.42);
+      background: rgba(129, 140, 248, 0.08);
+    }
     .ver-branch-mark {
       font-size: 11px;
       color: var(--text-3);
@@ -607,14 +612,20 @@
       opacity: 0.75;
     }
     .ver-child-count {
-      font-size: 10px;
+      font-size: 10.5px;
       color: #c7d2fe;
       background: rgba(129, 140, 248, 0.16);
-      border: 1px solid rgba(129, 140, 248, 0.3);
-      padding: 0px 5px;
+      border: 1px solid rgba(129, 140, 248, 0.32);
+      padding: 1px 6px;
       border-radius: 999px;
       flex-shrink: 0;
-      line-height: 1.5;
+      line-height: 1.45;
+      cursor: pointer;
+      transition: background 0.12s, border-color 0.12s;
+    }
+    .ver-child-count:hover {
+      background: rgba(129, 140, 248, 0.3);
+      border-color: rgba(129, 140, 248, 0.55);
     }
 
     /* Compact Batch Queue & Review Tray */
@@ -2189,6 +2200,7 @@
     let collapsedSets = new Set();
     let collapsedProjects = new Set();
     let collapsedVersions = new Set();
+    let pendingRevealVersionId = null;
     loadCollapsedSets();
     function saveCollapsedSets() {
       try {
@@ -3191,15 +3203,24 @@
             }
           }
 
-          // Auto-expand ancestor chain if active edited child version is selected
-          if (isActiveProj && currentVersionId && nodeById[currentVersionId]) {
-            expandAncestorsForVersion(proj.id, currentVersionId, nodeById);
+          // Only auto-expand ancestors once when a newly saved child version is revealed
+          if (isActiveProj && pendingRevealVersionId && nodeById[pendingRevealVersionId]) {
+            expandAncestorsForVersion(proj.id, pendingRevealVersionId, nodeById);
+            saveCollapsedVersions();
+            pendingRevealVersionId = null;
           }
 
           function countDescendants(node) {
             let n = 0;
             for (const c of node.children) n += 1 + countDescendants(c);
             return n;
+          }
+
+          function hasActiveDescendant(node) {
+            if (!isActiveProj || !currentVersionId) return false;
+            return node.children.some(
+              c => c.v.id === currentVersionId || hasActiveDescendant(c)
+            );
           }
 
           function nodeMatchesQuery(node) {
@@ -3223,9 +3244,13 @@
 
             const vKey = verCollapseKey(proj.id, v.id);
             const isNodeCollapsed = !query && hasChildren && collapsedVersions.has(vKey);
+            const activeInside = hasChildren && hasActiveDescendant(node);
 
             const wrap = document.createElement("div");
-            wrap.className = "ver-node" + (isNodeCollapsed ? " collapsed" : "");
+            wrap.className =
+              "ver-node"
+              + (isNodeCollapsed ? " collapsed" : "")
+              + (activeInside ? " has-active-child" : "");
 
             const row = document.createElement("div");
             row.className =
@@ -3233,15 +3258,22 @@
               + (isChild ? " is-child" : "")
               + (isActiveProj && v.id === currentVersionId ? " active" : "");
             row.onclick = () => {
-              if (isActiveProj) selectVersion(v.id);
-              else switchProject(proj.id, v.id);
+              if (isActiveProj) {
+                if (v.id === currentVersionId && hasChildren) {
+                  toggleVersionCollapse(proj.id, v.id);
+                } else {
+                  selectVersion(v.id);
+                }
+              } else {
+                switchProject(proj.id, v.id);
+              }
             };
 
             if (hasChildren) {
               const vChev = document.createElement("span");
               vChev.className = "ver-chevron";
               vChev.textContent = "▾";
-              vChev.title = "하위 수정 버전 접기/펼치기";
+              vChev.title = isNodeCollapsed ? "하위 버전 펼치기" : "하위 버전 접기";
               vChev.onclick = (e) => {
                 e.stopPropagation();
                 toggleVersionCollapse(proj.id, v.id);
@@ -3270,10 +3302,17 @@
             row.append(dot, main);
 
             if (descCount > 0) {
-              const badge = document.createElement("span");
+              const badge = document.createElement("button");
+              badge.type = "button";
               badge.className = "ver-child-count num";
-              badge.textContent = `+${descCount}`;
-              badge.title = `하위 수정 버전 ${descCount}개`;
+              badge.textContent = isNodeCollapsed ? `▸ +${descCount}` : `+${descCount}`;
+              badge.title = isNodeCollapsed
+                ? `하위 버전 ${descCount}개 펼치기`
+                : `하위 버전 ${descCount}개 접기`;
+              badge.onclick = (e) => {
+                e.stopPropagation();
+                toggleVersionCollapse(proj.id, v.id);
+              };
               row.appendChild(badge);
             }
 
@@ -4603,7 +4642,8 @@
           }),
         });
         assignSlot("A", false);
-        // Ensure parent version stays expanded so newly saved child edit appears right underneath it
+        // Ensure parent version expands once so newly saved child edit appears right underneath it
+        pendingRevealVersionId = res.version.id;
         collapsedVersions.delete(verCollapseKey(activeProjectId, currentVersionId));
         saveCollapsedVersions();
         showToast(`새 버전 저장됨: ${res.version.id} (원본 하위 버전으로 저장됨)`);
