@@ -566,6 +566,204 @@
       background: rgba(129, 140, 248, 0.14);
       border-color: rgba(129, 140, 248, 0.42);
     }
+    .ver-row.is-child {
+      padding: 5px 6px 5px 6px;
+    }
+    .ver-node {
+      margin-bottom: 1px;
+    }
+    .ver-children {
+      margin-left: 11px;
+      padding-left: 8px;
+      border-left: 1px solid rgba(255, 255, 255, 0.12);
+      margin-bottom: 3px;
+    }
+    .ver-children.deep {
+      margin-left: 8px;
+      padding-left: 7px;
+    }
+    .ver-node.collapsed > .ver-children {
+      display: none;
+    }
+    .ver-chevron {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 14px;
+      height: 14px;
+      font-size: 10px;
+      color: var(--text-3);
+      border-radius: 4px;
+      flex-shrink: 0;
+      transition: transform 0.14s ease, background 0.12s;
+    }
+    .ver-chevron:hover { background: rgba(255, 255, 255, 0.09); color: var(--text); }
+    .ver-node.collapsed > .ver-row .ver-chevron { transform: rotate(-90deg); }
+    .ver-branch-mark {
+      font-size: 11px;
+      color: var(--text-3);
+      flex-shrink: 0;
+      line-height: 1;
+      opacity: 0.75;
+    }
+    .ver-child-count {
+      font-size: 10px;
+      color: #c7d2fe;
+      background: rgba(129, 140, 248, 0.16);
+      border: 1px solid rgba(129, 140, 248, 0.3);
+      padding: 0px 5px;
+      border-radius: 999px;
+      flex-shrink: 0;
+      line-height: 1.5;
+    }
+
+    /* Compact Batch Queue & Review Tray */
+    .batch-rows {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      margin-top: 2px;
+    }
+    .batch-row {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .batch-idx {
+      width: 20px;
+      text-align: center;
+      font-size: 11.5px;
+      color: var(--text-3);
+      flex-shrink: 0;
+    }
+    .batch-row input[type="text"] {
+      flex: 1;
+      min-width: 0;
+      padding: 7px 10px;
+      font-size: 12.5px;
+      background: var(--bg);
+    }
+    .batch-row select {
+      width: 72px;
+      flex-shrink: 0;
+      padding: 6px 8px;
+      font-size: 12px;
+      background: var(--bg);
+    }
+    .batch-paste-drawer {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: var(--radius-md);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .batch-paste-drawer.visible { display: flex; }
+    .batch-table-wrap {
+      overflow-x: auto;
+      margin: 8px 0 10px;
+    }
+    .batch-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    .batch-table th, .batch-table td {
+      text-align: left;
+      padding: 6px 8px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    .batch-table th {
+      color: var(--text-3);
+      font-weight: 550;
+      font-size: 11px;
+      white-space: nowrap;
+    }
+    .batch-progress-wrap {
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      margin: 10px 0 8px;
+    }
+    .batch-progress-wrap.visible { display: flex; }
+    .batch-progress-track {
+      width: 100%;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      overflow: hidden;
+    }
+    .batch-progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #818cf8 0%, #34d399 100%);
+      transition: width 0.25s ease;
+    }
+    .batch-tray {
+      border-color: rgba(129, 140, 248, 0.34);
+    }
+    .batch-tray-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .batch-tray-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      margin-top: 12px;
+      max-height: 320px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+    .batch-tray-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 8px 10px;
+      border-radius: var(--radius-md);
+      background: var(--bg);
+      border: 1px solid var(--border);
+    }
+    .batch-tray-item.playing {
+      border-color: rgba(129, 140, 248, 0.65);
+      background: rgba(129, 140, 248, 0.08);
+    }
+    .batch-tray-left {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+      flex: 1;
+    }
+    .batch-tray-info {
+      min-width: 0;
+      flex: 1;
+    }
+    .batch-tray-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .batch-tray-sub {
+      font-size: 11px;
+      color: var(--text-3);
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
     .ver-dot {
       width: 7px;
       height: 7px;
@@ -1246,7 +1444,7 @@
     <main class="workspace">
       <div class="stage-container">
 
-        <!-- Frontier AI Prompt Composer (Auto-First) -->
+        <!-- Frontier AI Prompt Composer (Single + Compact Batch Queue) -->
         <section class="composer-card">
           <div class="composer-top">
             <div class="row" style="gap:8px; flex-wrap:wrap;">
@@ -1258,116 +1456,216 @@
                 프롬프트를 읽고 SFX·BGM·최적 모델과 길이를 알아서 선택합니다
               </span>
             </div>
-            <button class="ghost sm" id="advToggleBtn" onclick="toggleAdvancedComposer()">세부 설정 ▾</button>
+            <div class="row" style="gap:6px; flex-shrink:0;">
+              <div class="segmented" role="tablist" aria-label="생성 방식">
+                <button id="modeSingleBtn" class="seg-btn active" onclick="setComposerPanelMode('single')">단일</button>
+                <button id="modeBatchBtn" class="seg-btn" onclick="setComposerPanelMode('batch')">일괄 (배치)</button>
+              </div>
+              <button class="ghost sm" id="advToggleBtn" onclick="toggleAdvancedComposer()">세부 설정 ▾</button>
+            </div>
           </div>
 
-          <textarea
-            id="promptInput"
-            class="prompt-input"
-            placeholder="원하는 사운드를 자유롭게 입력하세요... (예: 묵직한 철검 패링 소리 / 긴장감 있는 보스전 오케스트라 BGM / 깔끔한 버튼 클릭음)"
-          ></textarea>
+          <!-- Single Prompt Mode -->
+          <div id="singleComposerPane">
+            <textarea
+              id="promptInput"
+              class="prompt-input"
+              placeholder="원하는 사운드를 자유롭게 입력하세요... (예: 묵직한 철검 패링 소리 / 긴장감 있는 보스전 오케스트라 BGM / 깔끔한 버튼 클릭음)"
+            ></textarea>
 
-          <div class="composer-bar">
-            <div class="composer-controls">
-              <div class="mini-ctrl">
-                <span>생성 개수</span>
-                <select id="countSelect">
-                  <option value="1" selected>1개</option>
-                  <option value="2">2개</option>
-                  <option value="3">3개</option>
+            <div class="composer-bar">
+              <div class="composer-controls">
+                <div class="mini-ctrl">
+                  <span>생성 개수</span>
+                  <select id="countSelect">
+                    <option value="1" selected>1개</option>
+                    <option value="2">2개</option>
+                    <option value="3">3개</option>
+                  </select>
+                </div>
+                <button class="ghost sm" id="resetAutoBtn" style="display:none;" onclick="resetComposerToAuto()">자동으로 되돌리기</button>
+              </div>
+              <button class="primary pill-btn" onclick="requestEstimate()">사운드 만들기 →</button>
+            </div>
+
+            <!-- Hidden-by-default Manual Override Drawer -->
+            <div id="advComposer" class="advanced-drawer">
+              <div style="grid-column: 1 / -1; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+                <div class="segmented" role="tablist">
+                  <button id="tabAuto" class="seg-btn active" onclick="setGenMode('auto')">자동</button>
+                  <button id="tabSfx" class="seg-btn" onclick="setGenMode('sfx')">SFX</button>
+                  <button id="tabBgm" class="seg-btn" onclick="setGenMode('bgm')">BGM / 루프</button>
+                </div>
+                <button class="ghost sm" onclick="requestRecommendation()">✨ 맞춤 추천 보기</button>
+              </div>
+              <div>
+                <label class="field-label" for="providerSelect">생성 모델</label>
+                <select id="providerSelect" onchange="updateAutoModeBadge()"></select>
+              </div>
+              <div>
+                <label class="field-label" for="durationInput">길이 (초 · 비우면 자동)</label>
+                <input id="durationInput" class="num" type="number" min="0.5" max="120" step="0.1" placeholder="자동" oninput="updateAutoModeBadge()" />
+              </div>
+              <div>
+                <label class="field-label" for="setSlugInput">세트 이름 (선택)</label>
+                <input id="setSlugInput" type="text" placeholder="자동 생성" />
+              </div>
+              <div>
+                <label class="field-label" for="presetSelect">납품 프리셋</label>
+                <select id="presetSelect" onchange="updateAutoModeBadge()"></select>
+              </div>
+              <div id="sfxRankRow">
+                <label class="field-label" for="oversampleSelect">취향 리랭킹</label>
+                <select id="oversampleSelect">
+                  <option value="" selected>자동</option>
+                  <option value="1">1x 기본</option>
+                  <option value="2">2x 품질·취향 상위 선별</option>
                 </select>
               </div>
-              <button class="ghost sm" id="resetAutoBtn" style="display:none;" onclick="resetComposerToAuto()">자동으로 되돌리기</button>
-            </div>
-            <button class="primary pill-btn" onclick="requestEstimate()">사운드 만들기 →</button>
-          </div>
-
-          <!-- Hidden-by-default Manual Override Drawer -->
-          <div id="advComposer" class="advanced-drawer">
-            <div style="grid-column: 1 / -1; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
-              <div class="segmented" role="tablist">
-                <button id="tabAuto" class="seg-btn active" onclick="setGenMode('auto')">자동</button>
-                <button id="tabSfx" class="seg-btn" onclick="setGenMode('sfx')">SFX</button>
-                <button id="tabBgm" class="seg-btn" onclick="setGenMode('bgm')">BGM / 루프</button>
+              <div id="bgmBpmWrap" style="display:none;">
+                <label class="field-label" for="bgmBpmInput">BPM (선택)</label>
+                <input id="bgmBpmInput" type="number" min="40" max="240" placeholder="자동" />
               </div>
-              <button class="ghost sm" onclick="requestRecommendation()">✨ 맞춤 추천 보기</button>
+              <div id="bgmLoopWrap" style="display:none;">
+                <label class="field-label" for="bgmLoopMsInput">루프 크로스페이드 (ms)</label>
+                <input id="bgmLoopMsInput" type="number" min="0" max="4000" step="100" value="1000" />
+              </div>
             </div>
-            <div>
-              <label class="field-label" for="providerSelect">생성 모델</label>
-              <select id="providerSelect" onchange="updateAutoModeBadge()"></select>
+
+            <!-- Inline Recommendation Sheet -->
+            <div id="recBox" class="inline-sheet">
+              <div class="sheet-grid">
+                <div><span class="kv-label">추천 엔진</span><span id="recEngine" class="kv-val"></span></div>
+                <div id="recInstRow" style="display:none;"><span class="kv-label">추천 악기</span><span id="recInst" class="kv-val"></span></div>
+                <div id="recPackRow" style="display:none;"><span class="kv-label">샘플팩</span><span id="recPacks" class="kv-val" style="color:var(--emerald);"></span></div>
+                <div><span class="kv-label">믹싱 팁</span><span id="recMix" class="kv-val" style="color:var(--text-2);"></span></div>
+              </div>
+              <div class="row" style="justify-content:flex-end;">
+                <button class="ghost sm" onclick="document.getElementById('recBox').classList.remove('visible')">닫기</button>
+                <button class="primary sm" onclick="applyRecommendation()">추천 설정 적용</button>
+              </div>
             </div>
-            <div>
-              <label class="field-label" for="durationInput">길이 (초 · 비우면 자동)</label>
-              <input id="durationInput" class="num" type="number" min="0.5" max="120" step="0.1" placeholder="자동" oninput="updateAutoModeBadge()" />
-            </div>
-            <div>
-              <label class="field-label" for="setSlugInput">세트 이름 (선택)</label>
-              <input id="setSlugInput" type="text" placeholder="자동 생성" />
-            </div>
-            <div>
-              <label class="field-label" for="presetSelect">납품 프리셋</label>
-              <select id="presetSelect" onchange="updateAutoModeBadge()"></select>
-            </div>
-            <div id="sfxRankRow">
-              <label class="field-label" for="oversampleSelect">취향 리랭킹</label>
-              <select id="oversampleSelect">
-                <option value="" selected>자동</option>
-                <option value="1">1x 기본</option>
-                <option value="2">2x 품질·취향 상위 선별</option>
-              </select>
-            </div>
-            <div id="bgmBpmWrap" style="display:none;">
-              <label class="field-label" for="bgmBpmInput">BPM (선택)</label>
-              <input id="bgmBpmInput" type="number" min="40" max="240" placeholder="자동" />
-            </div>
-            <div id="bgmLoopWrap" style="display:none;">
-              <label class="field-label" for="bgmLoopMsInput">루프 크로스페이드 (ms)</label>
-              <input id="bgmLoopMsInput" type="number" min="0" max="4000" step="100" value="1000" />
+
+            <!-- Inline Quote Confirmation Sheet -->
+            <div id="quoteBox" class="inline-sheet">
+              <div id="qAutoBanner" style="display:none; padding:9px 11px; border-radius:var(--radius-sm); background:var(--accent-soft); border:1px solid rgba(129,140,248,0.32); margin-bottom:10px;">
+                <div id="qAutoHeadline" style="font-size:12.5px; font-weight:600; color:#e0e7ff;"></div>
+                <div id="qAutoReason" style="font-size:11.5px; color:var(--text-2); margin-top:2px;"></div>
+              </div>
+              <div class="sheet-grid">
+                <div><span class="kv-label">모델 · 라이선스</span><span id="qModel" class="kv-val"></span></div>
+                <div><span class="kv-label">예상 비용</span><span id="qCost" class="kv-val num"></span></div>
+              </div>
+              <div style="margin-bottom:8px;">
+                <span class="kv-label">적용 프롬프트</span>
+                <div id="qPrompt" style="color:var(--text-2); font-size:12px;"></div>
+              </div>
+              <div id="qNegRow" style="display:none; margin-bottom:8px;">
+                <span class="kv-label">제외 조건</span>
+                <div id="qNegPrompt" style="color:var(--amber); font-size:12px;"></div>
+              </div>
+              <div id="qAdaptBox" style="display:none; margin-bottom:8px;">
+                <span class="kv-label">반영된 학습 취향 (클릭 해제 가능)</span>
+                <div id="qAdaptChips" style="margin-top:4px;"></div>
+              </div>
+              <div id="qWarnings" style="color:var(--amber); font-size:11.5px; margin-bottom:8px;"></div>
+              <div class="row" style="justify-content:flex-end;">
+                <button class="ghost sm" onclick="cancelQuote()">취소</button>
+                <button class="primary sm" id="confirmGenBtn" onclick="executeQuote()">지금 생성하기</button>
+              </div>
             </div>
           </div>
 
-          <!-- Inline Recommendation Sheet -->
-          <div id="recBox" class="inline-sheet">
-            <div class="sheet-grid">
-              <div><span class="kv-label">추천 엔진</span><span id="recEngine" class="kv-val"></span></div>
-              <div id="recInstRow" style="display:none;"><span class="kv-label">추천 악기</span><span id="recInst" class="kv-val"></span></div>
-              <div id="recPackRow" style="display:none;"><span class="kv-label">샘플팩</span><span id="recPacks" class="kv-val" style="color:var(--emerald);"></span></div>
-              <div><span class="kv-label">믹싱 팁</span><span id="recMix" class="kv-val" style="color:var(--text-2);"></span></div>
-            </div>
-            <div class="row" style="justify-content:flex-end;">
-              <button class="ghost sm" onclick="document.getElementById('recBox').classList.remove('visible')">닫기</button>
-              <button class="primary sm" onclick="applyRecommendation()">추천 설정 적용</button>
-            </div>
-          </div>
+          <!-- Compact Batch Queue Mode -->
+          <div id="batchComposerPane" style="display:none;">
+            <div id="batchQueueRows" class="batch-rows"></div>
 
-          <!-- Inline Quote Confirmation Sheet -->
-          <div id="quoteBox" class="inline-sheet">
-            <div id="qAutoBanner" style="display:none; padding:9px 11px; border-radius:var(--radius-sm); background:var(--accent-soft); border:1px solid rgba(129,140,248,0.32); margin-bottom:10px;">
-              <div id="qAutoHeadline" style="font-size:12.5px; font-weight:600; color:#e0e7ff;"></div>
-              <div id="qAutoReason" style="font-size:11.5px; color:var(--text-2); margin-top:2px;"></div>
+            <!-- Multi-Line Bulk Paste Drawer -->
+            <div id="batchPasteDrawer" class="batch-paste-drawer">
+              <div class="row" style="justify-content:space-between;">
+                <span style="font-size:12px; font-weight:600;">여러 줄 한 번에 붙여넣기 (줄바꿈 1줄 = 사운드 1종)</span>
+                <button class="ghost sm" onclick="toggleBatchPasteDrawer(false)">닫기 ✕</button>
+              </div>
+              <textarea
+                id="batchPasteInput"
+                rows="4"
+                placeholder="메모장·노션·엑셀에서 사운드 목록을 복사해 붙여넣으세요...&#10;예:&#10;깔끔한 메뉴 버튼 클릭음&#10;묵직한 철검 패링 소리&#10;적 피격 타격음&#10;레벨업 맑은 팡파레"
+              ></textarea>
+              <div class="row" style="justify-content:flex-end;">
+                <button class="primary sm" onclick="applyBatchPaste()">목록에 일괄 추가</button>
+              </div>
             </div>
-            <div class="sheet-grid">
-              <div><span class="kv-label">모델 · 라이선스</span><span id="qModel" class="kv-val"></span></div>
-              <div><span class="kv-label">예상 비용</span><span id="qCost" class="kv-val num"></span></div>
+
+            <div class="composer-bar">
+              <div class="composer-controls" style="gap:6px;">
+                <button class="sm" onclick="addBatchRow('')">+ 항목 추가</button>
+                <button class="ghost sm" onclick="toggleBatchPasteDrawer()">📋 여러 줄 붙여넣기</button>
+                <button class="ghost sm" onclick="clearBatchQueue()">비우기</button>
+                <span id="batchQueueSummary" class="num" style="font-size:11.5px; color:var(--text-3); margin-left:4px;"></span>
+              </div>
+              <button class="primary pill-btn" id="batchEstBtn" onclick="requestBatchEstimate()">일괄 생성 →</button>
             </div>
-            <div style="margin-bottom:8px;">
-              <span class="kv-label">적용 프롬프트</span>
-              <div id="qPrompt" style="color:var(--text-2); font-size:12px;"></div>
-            </div>
-            <div id="qNegRow" style="display:none; margin-bottom:8px;">
-              <span class="kv-label">제외 조건</span>
-              <div id="qNegPrompt" style="color:var(--amber); font-size:12px;"></div>
-            </div>
-            <div id="qAdaptBox" style="display:none; margin-bottom:8px;">
-              <span class="kv-label">반영된 학습 취향 (클릭 해제 가능)</span>
-              <div id="qAdaptChips" style="margin-top:4px;"></div>
-            </div>
-            <div id="qWarnings" style="color:var(--amber); font-size:11.5px; margin-bottom:8px;"></div>
-            <div class="row" style="justify-content:flex-end;">
-              <button class="ghost sm" onclick="cancelQuote()">취소</button>
-              <button class="primary sm" id="confirmGenBtn" onclick="executeQuote()">지금 생성하기</button>
+
+            <!-- Unified Batch Quote & Progress Sheet -->
+            <div id="batchQuoteBox" class="inline-sheet">
+              <div class="row" style="justify-content:space-between; flex-wrap:wrap; margin-bottom:4px;">
+                <div>
+                  <div style="font-size:12.5px; font-weight:600; color:var(--text);">통합 견적 확인 (한 번의 승인으로 전체 연속 생성)</div>
+                  <div id="batchQuoteSub" style="font-size:11.5px; color:var(--text-3); margin-top:2px;"></div>
+                </div>
+                <span id="batchCostPill" class="tag-pill ok num">상업 안전 · $0</span>
+              </div>
+
+              <div class="batch-table-wrap">
+                <table class="batch-table">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>입력 프롬프트</th>
+                      <th>자동 분류 · 길이</th>
+                      <th>영문 사운드 프롬프트</th>
+                      <th>수량</th>
+                      <th>상태</th>
+                    </tr>
+                  </thead>
+                  <tbody id="batchQuoteTbody"></tbody>
+                </table>
+              </div>
+
+              <div id="batchProgressWrap" class="batch-progress-wrap">
+                <div class="row" style="justify-content:space-between; font-size:12px;">
+                  <span id="batchProgressLabel" style="color:#c7d2fe; font-weight:550;">준비 중...</span>
+                  <span id="batchProgressPct" class="num" style="color:var(--text-2);">0%</span>
+                </div>
+                <div class="batch-progress-track">
+                  <div id="batchProgressFill" class="batch-progress-fill"></div>
+                </div>
+              </div>
+
+              <div class="row" style="justify-content:flex-end; margin-top:8px;">
+                <button class="ghost sm" id="batchCancelBtn" onclick="cancelBatchQuote()">취소</button>
+                <button class="reject sm" id="batchAbortBtn" style="display:none;" onclick="abortBatchExecution()">남은 항목 중단</button>
+                <button class="primary sm" id="batchConfirmBtn" onclick="executeBatchQuote()">전체 일괄 생성 시작</button>
+              </div>
             </div>
           </div>
+        </section>
+
+        <!-- Batch Review Tray (Quick Audition & Approve Right Above Existing Editor) -->
+        <section id="batchReviewTray" class="panel-card batch-tray" style="display:none;">
+          <div class="batch-tray-head">
+            <div class="row" style="gap:8px; flex-wrap:wrap;">
+              <span style="font-size:13.5px; font-weight:650;">방금 생성된 일괄 결과</span>
+              <span id="batchTrayBadge" class="tag-pill ok num">0개</span>
+              <span style="font-size:11.5px; color:var(--text-3);">바로 듣기·승인하거나 '파형·EQ 편집'으로 아래 수정창에서 다듬으세요</span>
+            </div>
+            <div class="row" style="gap:6px;">
+              <button class="accent sm pill-btn" id="batchPlayAllBtn" onclick="togglePlayAllBatchTray()">▶ 전체 순서대로 듣기</button>
+              <button class="ghost sm" id="batchTrayCollapseBtn" onclick="toggleBatchTrayBody()">접기</button>
+              <button class="ghost icon-btn" onclick="closeBatchTray()" title="트레이 닫기">✕</button>
+            </div>
+          </div>
+          <div id="batchTrayList" class="batch-tray-list"></div>
         </section>
 
         <!-- Empty Welcome Stage -->
@@ -1851,6 +2149,7 @@
     let setByVersion = {};
     const COLLAPSED_STORAGE_KEY = "cuecraft_collapsed_sets";
     const COLLAPSED_PROJ_STORAGE_KEY = "cuecraft_collapsed_projects";
+    const COLLAPSED_VER_STORAGE_KEY = "cuecraft_collapsed_versions";
     let loadedCollapsedUserKey = null;
     function getCollapsedStorageKey() {
       const u = appState && appState.current_user ? String(appState.current_user) : "";
@@ -1859,6 +2158,10 @@
     function getCollapsedProjStorageKey() {
       const u = appState && appState.current_user ? String(appState.current_user) : "";
       return u ? `${COLLAPSED_PROJ_STORAGE_KEY}:${u}` : COLLAPSED_PROJ_STORAGE_KEY;
+    }
+    function getCollapsedVerStorageKey() {
+      const u = appState && appState.current_user ? String(appState.current_user) : "";
+      return u ? `${COLLAPSED_VER_STORAGE_KEY}:${u}` : COLLAPSED_VER_STORAGE_KEY;
     }
     function loadCollapsedSets() {
       const key = getCollapsedStorageKey();
@@ -1876,9 +2179,16 @@
       } catch {
         collapsedProjects = new Set();
       }
+      try {
+        const savedV = JSON.parse(localStorage.getItem(getCollapsedVerStorageKey()) || "[]");
+        collapsedVersions = new Set(Array.isArray(savedV) ? savedV : []);
+      } catch {
+        collapsedVersions = new Set();
+      }
     }
     let collapsedSets = new Set();
     let collapsedProjects = new Set();
+    let collapsedVersions = new Set();
     loadCollapsedSets();
     function saveCollapsedSets() {
       try {
@@ -1890,6 +2200,38 @@
         localStorage.setItem(getCollapsedProjStorageKey(), JSON.stringify([...collapsedProjects]));
       } catch {}
     }
+    function saveCollapsedVersions() {
+      try {
+        localStorage.setItem(getCollapsedVerStorageKey(), JSON.stringify([...collapsedVersions]));
+      } catch {}
+    }
+    function verCollapseKey(projectId, versionId) {
+      return `${projectId}::${versionId}`;
+    }
+    function toggleVersionCollapse(projectId, versionId) {
+      const key = verCollapseKey(projectId, versionId);
+      if (collapsedVersions.has(key)) collapsedVersions.delete(key);
+      else collapsedVersions.add(key);
+      saveCollapsedVersions();
+      renderTree();
+    }
+
+    // Compact Batch Queue State
+    let composerPanelMode = "single";
+    let batchQueue = [
+      { id: 1, prompt: "", count: 1 },
+      { id: 2, prompt: "", count: 1 },
+      { id: 3, prompt: "", count: 1 },
+    ];
+    let nextBatchRowId = 4;
+    let currentBatchQuote = null;
+    let batchRunning = false;
+    let batchAbortRequested = false;
+    let batchResults = [];
+    let batchTrayCollapsed = false;
+    let trayAudioSource = null;
+    let trayPlayingIdx = -1;
+    let trayPlayAllActive = false;
     function projectHeaders(extra = {}, projectIdOverride = null) {
       const h = { ...extra };
       const pid = projectIdOverride || h["X-CueCraft-Project"] || activeProjectId;
@@ -2752,6 +3094,38 @@
       }
     }
 
+    function describeVersionSub(v, role, isChild) {
+      const expBadge = (v.exports && v.exports.length > 0) ? " · 배포됨" : "";
+      const qaWarn = v.qa && v.qa.verdict !== "pass" ? " · QA확인" : "";
+      if (!isChild) {
+        return `${role}${expBadge}${qaWarn}`;
+      }
+      const ep = v.edit_params || {};
+      const ops = [];
+      if (ep.start_ms != null || ep.end_ms != null) ops.push("트림");
+      if (
+        ep.eq_low_db != null || ep.eq_mid_db != null || ep.eq_high_db != null ||
+        ep.highpass_hz != null || ep.lowpass_hz != null
+      ) ops.push("EQ");
+      if (ep.gain_db != null && Math.abs(Number(ep.gain_db)) > 0.05) ops.push("게인");
+      if (ep.room_mix != null && Number(ep.room_mix) > 0) ops.push("리버브");
+      if (ep.loop_crossfade_ms != null && Number(ep.loop_crossfade_ms) > 0) ops.push("루프");
+      if (ep.use_loudnorm || ep.target_lufs != null) ops.push("음량");
+      const label = ops.length > 0 ? `수정본 · ${ops.join("/")}` : "파생 버전";
+      return `${label}${expBadge}${qaWarn}`;
+    }
+
+    function expandAncestorsForVersion(projectId, versionId, nodeById) {
+      if (!versionId || !nodeById[versionId]) return;
+      let cur = nodeById[versionId];
+      const visited = new Set();
+      while (cur && cur.v.parent_version_id && nodeById[cur.v.parent_version_id] && !visited.has(cur.v.id)) {
+        visited.add(cur.v.id);
+        collapsedVersions.delete(verCollapseKey(projectId, cur.v.parent_version_id));
+        cur = nodeById[cur.v.parent_version_id];
+      }
+    }
+
     function renderTree() {
       versionMap = {};
       assetByVersion = {};
@@ -2788,8 +3162,10 @@
 
           const itemsWrap = document.createElement("div");
           itemsWrap.className = "set-items";
-          let groupCount = 0;
 
+          // Build version parent -> child lineage forest inside this set
+          const nodeById = {};
+          const orderedNodes = [];
           for (const a of (s.assets || [])) {
             for (const v of (a.versions || [])) {
               projTotalVers++;
@@ -2799,53 +3175,138 @@
                 assetByVersion[v.id] = a;
                 setByVersion[v.id] = s.slug;
               }
-
-              const hay = `${proj.name} ${s.slug} ${a.slug} ${v.id}`.toLowerCase();
-              if (query && !hay.includes(query)) continue;
-              groupCount++;
-              projVisibleVers++;
-
-              const row = document.createElement("div");
-              row.className = "ver-row" + (isActiveProj && v.id === currentVersionId ? " active" : "");
-              row.onclick = () => {
-                if (isActiveProj) selectVersion(v.id);
-                else switchProject(proj.id, v.id);
-              };
-
-              const expBadge = (v.exports && v.exports.length > 0) ? " · 배포됨" : "";
-              const qaWarn = v.qa && v.qa.verdict !== "pass" ? " · QA확인" : "";
-
-              const dot = document.createElement("span");
-              dot.className = `ver-dot ${v.review_status}`;
-
-              const main = document.createElement("div");
-              main.className = "ver-main";
-              const nameEl = document.createElement("div");
-              nameEl.className = "ver-name";
-              nameEl.textContent = v.id;
-              const subEl = document.createElement("div");
-              subEl.className = "ver-sub";
-              subEl.textContent = `${a.role}${expBadge}${qaWarn}`;
-              main.append(nameEl, subEl);
-
-              const durEl = document.createElement("span");
-              durEl.className = "ver-dur num";
-              durEl.textContent = fmtDur(v.duration_ms);
-
-              const delBtn = document.createElement("button");
-              delBtn.type = "button";
-              delBtn.className = "del-icon-btn";
-              delBtn.textContent = "×";
-              delBtn.title = `${v.id} 삭제`;
-              delBtn.setAttribute("aria-label", `${v.id} 삭제`);
-              delBtn.onclick = (e) => {
-                e.stopPropagation();
-                deleteVersion(v.id, proj.id);
-              };
-
-              row.append(dot, main, durEl, delBtn);
-              itemsWrap.appendChild(row);
+              const node = { v, a, children: [] };
+              nodeById[v.id] = node;
+              orderedNodes.push(node);
             }
+          }
+
+          const roots = [];
+          for (const node of orderedNodes) {
+            const pid = node.v.parent_version_id;
+            if (pid && pid !== node.v.id && nodeById[pid]) {
+              nodeById[pid].children.push(node);
+            } else {
+              roots.push(node);
+            }
+          }
+
+          // Auto-expand ancestor chain if active edited child version is selected
+          if (isActiveProj && currentVersionId && nodeById[currentVersionId]) {
+            expandAncestorsForVersion(proj.id, currentVersionId, nodeById);
+          }
+
+          function countDescendants(node) {
+            let n = 0;
+            for (const c of node.children) n += 1 + countDescendants(c);
+            return n;
+          }
+
+          function nodeMatchesQuery(node) {
+            if (!query) return true;
+            const hay = `${proj.name} ${s.slug} ${node.a.slug} ${node.v.id}`.toLowerCase();
+            if (hay.includes(query)) return true;
+            return node.children.some(child => nodeMatchesQuery(child));
+          }
+
+          let groupCount = 0;
+
+          function renderVersionNode(node, depth) {
+            if (!nodeMatchesQuery(node)) return null;
+            const { v, a, children } = node;
+            const isChild = depth > 0;
+            const visibleChildren = children.map(c => renderVersionNode(c, depth + 1)).filter(Boolean);
+            const hasChildren = visibleChildren.length > 0;
+            const descCount = countDescendants(node);
+            groupCount++;
+            projVisibleVers++;
+
+            const vKey = verCollapseKey(proj.id, v.id);
+            const isNodeCollapsed = !query && hasChildren && collapsedVersions.has(vKey);
+
+            const wrap = document.createElement("div");
+            wrap.className = "ver-node" + (isNodeCollapsed ? " collapsed" : "");
+
+            const row = document.createElement("div");
+            row.className =
+              "ver-row"
+              + (isChild ? " is-child" : "")
+              + (isActiveProj && v.id === currentVersionId ? " active" : "");
+            row.onclick = () => {
+              if (isActiveProj) selectVersion(v.id);
+              else switchProject(proj.id, v.id);
+            };
+
+            if (hasChildren) {
+              const vChev = document.createElement("span");
+              vChev.className = "ver-chevron";
+              vChev.textContent = "▾";
+              vChev.title = "하위 수정 버전 접기/펼치기";
+              vChev.onclick = (e) => {
+                e.stopPropagation();
+                toggleVersionCollapse(proj.id, v.id);
+              };
+              row.appendChild(vChev);
+            } else if (isChild) {
+              const br = document.createElement("span");
+              br.className = "ver-branch-mark";
+              br.textContent = "↳";
+              row.appendChild(br);
+            }
+
+            const dot = document.createElement("span");
+            dot.className = `ver-dot ${v.review_status}`;
+
+            const main = document.createElement("div");
+            main.className = "ver-main";
+            const nameEl = document.createElement("div");
+            nameEl.className = "ver-name";
+            nameEl.textContent = v.id;
+            const subEl = document.createElement("div");
+            subEl.className = "ver-sub";
+            subEl.textContent = describeVersionSub(v, a.role, isChild);
+            main.append(nameEl, subEl);
+
+            row.append(dot, main);
+
+            if (descCount > 0) {
+              const badge = document.createElement("span");
+              badge.className = "ver-child-count num";
+              badge.textContent = `+${descCount}`;
+              badge.title = `하위 수정 버전 ${descCount}개`;
+              row.appendChild(badge);
+            }
+
+            const durEl = document.createElement("span");
+            durEl.className = "ver-dur num";
+            durEl.textContent = fmtDur(v.duration_ms);
+
+            const delBtn = document.createElement("button");
+            delBtn.type = "button";
+            delBtn.className = "del-icon-btn";
+            delBtn.textContent = "×";
+            delBtn.title = `${v.id} 삭제`;
+            delBtn.setAttribute("aria-label", `${v.id} 삭제`);
+            delBtn.onclick = (e) => {
+              e.stopPropagation();
+              deleteVersion(v.id, proj.id);
+            };
+
+            row.append(durEl, delBtn);
+            wrap.appendChild(row);
+
+            if (hasChildren) {
+              const childBox = document.createElement("div");
+              childBox.className = "ver-children" + (depth >= 1 ? " deep" : "");
+              for (const childEl of visibleChildren) childBox.appendChild(childEl);
+              wrap.appendChild(childBox);
+            }
+            return wrap;
+          }
+
+          for (const root of roots) {
+            const el = renderVersionNode(root, 0);
+            if (el) itemsWrap.appendChild(el);
           }
 
           if (groupCount > 0) {
@@ -3133,6 +3594,7 @@
     async function playRange(versionId, startSec, endSec, loopFlag = false) {
       if (!versionId) return;
       try {
+        if (trayAudioSource) stopBatchTrayAudio();
         stopAudio();
         await ensureAudioCtx();
         syncLiveAudioChain();
@@ -3197,6 +3659,7 @@
     async function playLoopSeamJump() {
       if (!currentVersionId || !waveData) return;
       try {
+        if (trayAudioSource) stopBatchTrayAudio();
         stopAudio();
         await ensureAudioCtx();
         syncLiveAudioChain();
@@ -3493,7 +3956,7 @@
           showToast(`생성 실패: ${firstErr ? firstErr.error : "알 수 없는 오류"}`, true);
         } else {
           if (job.payload && job.payload.set_slug) {
-            collapsedSets.delete(job.payload.set_slug);
+            collapsedSets.delete(setCollapseKey(activeProjectId, job.payload.set_slug));
             saveCollapsedSets();
           }
           showToast(`${job.result.succeeded_count}종 생성 완료`);
@@ -3505,6 +3968,555 @@
         btn.disabled = false;
         btn.textContent = "지금 생성하기";
       }
+    }
+
+    // ==================== Compact Batch Queue & Review Tray ====================
+    function setComposerPanelMode(mode) {
+      composerPanelMode = mode === "batch" ? "batch" : "single";
+      const isBatch = composerPanelMode === "batch";
+      document.getElementById("singleComposerPane").style.display = isBatch ? "none" : "block";
+      document.getElementById("batchComposerPane").style.display = isBatch ? "block" : "none";
+      document.getElementById("advToggleBtn").style.display = isBatch ? "none" : "inline-flex";
+      document.getElementById("modeSingleBtn").classList.toggle("active", !isBatch);
+      document.getElementById("modeBatchBtn").classList.toggle("active", isBatch);
+      if (isBatch) {
+        renderBatchQueue();
+      }
+    }
+
+    function updateBatchSummaryText() {
+      const valid = batchQueue.filter(q => (q.prompt || "").trim().length > 0);
+      const totalFiles = valid.reduce((acc, q) => acc + (parseInt(q.count, 10) || 1), 0);
+      const el = document.getElementById("batchQueueSummary");
+      if (el) el.textContent = `총 ${valid.length}종 · ${totalFiles}개 파일`;
+    }
+
+    function renderBatchQueue() {
+      const box = document.getElementById("batchQueueRows");
+      if (!box) return;
+      box.innerHTML = "";
+      batchQueue.forEach((item, idx) => {
+        const row = document.createElement("div");
+        row.className = "batch-row";
+
+        const idxEl = document.createElement("span");
+        idxEl.className = "batch-idx num";
+        idxEl.textContent = String(idx + 1);
+
+        const inp = document.createElement("input");
+        inp.type = "text";
+        inp.value = item.prompt || "";
+        inp.placeholder = idx === 0
+          ? "사운드 프롬프트 입력 (예: 깔끔한 메뉴 버튼 클릭음 · 여러 줄 붙여넣기 지원)"
+          : "추가 사운드 프롬프트 (Enter로 다음 줄 추가)";
+        inp.dataset.rowId = String(item.id);
+        inp.oninput = (e) => {
+          item.prompt = e.target.value;
+          updateBatchSummaryText();
+        };
+        inp.onkeydown = (e) => {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            if (idx === batchQueue.length - 1) {
+              addBatchRow("", true);
+            } else {
+              const nextInp = box.querySelectorAll('input[type="text"]')[idx + 1];
+              if (nextInp) nextInp.focus();
+            }
+          }
+        };
+        inp.onpaste = (e) => {
+          const text = (e.clipboardData || window.clipboardData).getData("text") || "";
+          const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+          if (lines.length <= 1) return;
+          e.preventDefault();
+          item.prompt = lines[0];
+          const extra = lines.slice(1).map(l => ({ id: nextBatchRowId++, prompt: l, count: 1 }));
+          batchQueue.splice(idx + 1, 0, ...extra);
+          if (batchQueue.length > 20) batchQueue = batchQueue.slice(0, 20);
+          renderBatchQueue();
+          showToast(`${lines.length}개 항목을 목록에 나누어 담았습니다.`);
+        };
+
+        const sel = document.createElement("select");
+        for (const n of [1, 2, 3]) {
+          const opt = new Option(`${n}개`, String(n), false, Number(item.count) === n);
+          sel.add(opt);
+        }
+        sel.onchange = (e) => {
+          item.count = parseInt(e.target.value, 10) || 1;
+          updateBatchSummaryText();
+        };
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "ghost icon-btn";
+        delBtn.style.width = "26px";
+        delBtn.style.height = "26px";
+        delBtn.textContent = "×";
+        delBtn.title = "행 삭제";
+        delBtn.onclick = () => removeBatchRow(item.id);
+
+        row.append(idxEl, inp, sel, delBtn);
+        box.appendChild(row);
+      });
+      updateBatchSummaryText();
+    }
+
+    function addBatchRow(text = "", focusNew = true) {
+      if (batchQueue.length >= 20) {
+        showToast("한 번에 최대 20종까지 일괄 등록할 수 있습니다.", true);
+        return;
+      }
+      const newId = nextBatchRowId++;
+      batchQueue.push({ id: newId, prompt: text, count: 1 });
+      renderBatchQueue();
+      if (focusNew) {
+        const el = document.querySelector(`#batchQueueRows input[data-row-id="${newId}"]`);
+        if (el) el.focus();
+      }
+    }
+
+    function removeBatchRow(rowId) {
+      if (batchQueue.length <= 1) {
+        batchQueue[0].prompt = "";
+        batchQueue[0].count = 1;
+        renderBatchQueue();
+        return;
+      }
+      batchQueue = batchQueue.filter(q => q.id !== rowId);
+      renderBatchQueue();
+    }
+
+    function clearBatchQueue() {
+      if (batchRunning) return;
+      batchQueue = [
+        { id: nextBatchRowId++, prompt: "", count: 1 },
+        { id: nextBatchRowId++, prompt: "", count: 1 },
+      ];
+      cancelBatchQuote();
+      renderBatchQueue();
+    }
+
+    function toggleBatchPasteDrawer(force) {
+      const el = document.getElementById("batchPasteDrawer");
+      const show = typeof force === "boolean" ? force : !el.classList.contains("visible");
+      el.classList.toggle("visible", show);
+      if (show) document.getElementById("batchPasteInput").focus();
+    }
+
+    function applyBatchPaste() {
+      const raw = document.getElementById("batchPasteInput").value || "";
+      const lines = raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      if (lines.length === 0) {
+        showToast("붙여넣을 사운드 목록을 입력하세요.", true);
+        return;
+      }
+      batchQueue = batchQueue.filter(q => (q.prompt || "").trim().length > 0);
+      for (const line of lines) {
+        if (batchQueue.length >= 20) break;
+        batchQueue.push({ id: nextBatchRowId++, prompt: line, count: 1 });
+      }
+      document.getElementById("batchPasteInput").value = "";
+      toggleBatchPasteDrawer(false);
+      renderBatchQueue();
+      showToast(`${Math.min(lines.length, 20)}개 사운드 항목이 추가되었습니다.`);
+    }
+
+    function cancelBatchQuote() {
+      if (batchRunning) return;
+      currentBatchQuote = null;
+      document.getElementById("batchQuoteBox").classList.remove("visible");
+      document.getElementById("batchProgressWrap").classList.remove("visible");
+    }
+
+    async function requestBatchEstimate() {
+      if (batchRunning) return;
+      const valid = batchQueue
+        .map(q => ({ prompt: (q.prompt || "").trim(), count: parseInt(q.count, 10) || 1 }))
+        .filter(q => q.prompt.length > 0);
+      if (valid.length === 0) {
+        showToast("최소 1개 이상의 프롬프트를 입력하세요.", true);
+        return;
+      }
+      const btn = document.getElementById("batchEstBtn");
+      btn.disabled = true;
+      btn.textContent = "견적 계산 중...";
+      try {
+        const res = await api("/api/batch-estimate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ items: valid }),
+        });
+        currentBatchQuote = res;
+        document.getElementById("batchQuoteSub").textContent =
+          `생성 가능 ${res.valid_count}종 · 총 ${res.total_candidates}개 후보 (Modal GPU 1회 기동으로 연속 생성)`;
+        document.getElementById("batchCostPill").textContent =
+          `상업 안전 · $${Number(res.total_estimated_cost_usd || 0).toFixed(4)}`;
+
+        const tbody = document.getElementById("batchQuoteTbody");
+        tbody.innerHTML = "";
+        for (const it of (res.items || [])) {
+          const tr = document.createElement("tr");
+          tr.id = `batchQuoteRow_${it.index}`;
+          const est = it.estimate;
+          const ar = est && est.auto_routing;
+          const modLabel = ar
+            ? (ar.modality === "bgm" ? "BGM" : (ar.modality === "ambience" ? "환경음" : "SFX"))
+            : "-";
+          const durLabel = ar ? `${ar.duration_sec}s` : "-";
+          const enPrompt = est ? (est.compiled_prompt || "-") : (it.error || "오류");
+
+          const tdIdx = document.createElement("td");
+          tdIdx.className = "num";
+          tdIdx.style.color = "var(--text-3)";
+          tdIdx.textContent = String(it.index + 1);
+
+          const tdPrompt = document.createElement("td");
+          tdPrompt.style.fontWeight = "550";
+          tdPrompt.textContent = it.prompt;
+
+          const tdKind = document.createElement("td");
+          tdKind.style.whiteSpace = "nowrap";
+          tdKind.style.color = it.ok ? "#c7d2fe" : "var(--rose)";
+          tdKind.textContent = it.ok ? `${modLabel} · ${durLabel}` : "불가";
+
+          const tdEn = document.createElement("td");
+          tdEn.style.color = it.ok ? "var(--text-2)" : "var(--rose)";
+          tdEn.textContent = enPrompt;
+
+          const tdCnt = document.createElement("td");
+          tdCnt.className = "num";
+          tdCnt.style.whiteSpace = "nowrap";
+          tdCnt.textContent = it.ok ? `${(est && est.candidate_count) || it.count}개` : "-";
+
+          const tdSt = document.createElement("td");
+          tdSt.id = `batchRowStatus_${it.index}`;
+          tdSt.style.whiteSpace = "nowrap";
+          tdSt.innerHTML = it.ok
+            ? `<span class="tag-pill">대기</span>`
+            : `<span class="tag-pill bad">오류</span>`;
+
+          tr.append(tdIdx, tdPrompt, tdKind, tdEn, tdCnt, tdSt);
+          tbody.appendChild(tr);
+        }
+
+        document.getElementById("batchProgressWrap").classList.remove("visible");
+        document.getElementById("batchCancelBtn").style.display = "inline-flex";
+        document.getElementById("batchAbortBtn").style.display = "none";
+        const confBtn = document.getElementById("batchConfirmBtn");
+        confBtn.style.display = "inline-flex";
+        confBtn.disabled = res.valid_count === 0;
+        document.getElementById("batchQuoteBox").classList.add("visible");
+      } catch (err) {
+        showToast("일괄 견적 오류: " + err.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "일괄 생성 →";
+      }
+    }
+
+    function abortBatchExecution() {
+      batchAbortRequested = true;
+      document.getElementById("batchAbortBtn").disabled = true;
+      document.getElementById("batchProgressLabel").textContent = "현재 항목 완료 후 중단합니다...";
+    }
+
+    async function executeBatchQuote() {
+      if (!currentBatchQuote || batchRunning) return;
+      const runnable = (currentBatchQuote.items || []).filter(it => it.ok && it.estimate);
+      if (runnable.length === 0) return;
+
+      batchRunning = true;
+      batchAbortRequested = false;
+      batchResults = [];
+      stopBatchTrayAudio();
+
+      document.getElementById("batchCancelBtn").style.display = "none";
+      document.getElementById("batchConfirmBtn").style.display = "none";
+      const abortBtn = document.getElementById("batchAbortBtn");
+      abortBtn.style.display = "inline-flex";
+      abortBtn.disabled = false;
+      document.getElementById("batchProgressWrap").classList.add("visible");
+
+      const total = runnable.length;
+      let done = 0;
+      let totalCreated = 0;
+      let failedItems = 0;
+      const targetProjectId = activeProjectId;
+
+      for (const item of runnable) {
+        if (batchAbortRequested) {
+          const stCell = document.getElementById(`batchRowStatus_${item.index}`);
+          if (stCell) stCell.innerHTML = `<span class="tag-pill warn">중단됨</span>`;
+          continue;
+        }
+        const est = item.estimate;
+        const stCell = document.getElementById(`batchRowStatus_${item.index}`);
+        if (stCell) stCell.innerHTML = `<span class="tag-pill" style="color:#c7d2fe;">생성 중...</span>`;
+
+        const pctStart = Math.round((done / total) * 100);
+        document.getElementById("batchProgressLabel").textContent =
+          `[${done + 1} / ${total}] "${item.prompt}" 생성 중...`;
+        document.getElementById("batchProgressPct").textContent = `${pctStart}%`;
+        document.getElementById("batchProgressFill").style.width = `${Math.max(4, pctStart)}%`;
+
+        try {
+          const isBgmJob =
+            (est.auto_routing && est.auto_routing.job_kind === "bgm") ||
+            est.modality === "bgm";
+          const endpoint = isBgmJob ? "/api/bgm/generate" : "/api/sfx/generate";
+          const job = await api(endpoint, {
+            method: "POST",
+            headers: projectHeaders({ "Content-Type": "application/json" }, targetProjectId),
+            body: JSON.stringify({ quote_id: est.quote_id }),
+          });
+          const cands = (job.result && job.result.candidates) || [];
+          const okCands = cands.filter(c => c.status === "succeeded");
+          if (okCands.length > 0) {
+            if (job.payload && job.payload.set_slug) {
+              collapsedSets.delete(setCollapseKey(targetProjectId, job.payload.set_slug));
+              saveCollapsedSets();
+            }
+            for (const c of okCands) {
+              const vid = c.derived_version_id || c.raw_version_id;
+              if (!vid) continue;
+              batchResults.push({
+                version_id: vid,
+                project_id: targetProjectId,
+                prompt: item.prompt,
+                modality: isBgmJob ? "BGM" : "SFX",
+                duration_ms: c.duration_ms || null,
+                qa_verdict: c.qa_verdict || "pass",
+                approved: false,
+              });
+              totalCreated++;
+            }
+            if (stCell) stCell.innerHTML = `<span class="tag-pill ok">✓ 완료 (${okCands.length})</span>`;
+          } else {
+            failedItems++;
+            if (stCell) stCell.innerHTML = `<span class="tag-pill bad">✕ 실패</span>`;
+          }
+        } catch (err) {
+          failedItems++;
+          if (stCell) {
+            stCell.innerHTML = `<span class="tag-pill bad" title="${String(err.message || err).replace(/"/g, '&quot;')}">✕ 오류</span>`;
+          }
+        }
+
+        done++;
+        const pct = Math.round((done / total) * 100);
+        document.getElementById("batchProgressPct").textContent = `${pct}%`;
+        document.getElementById("batchProgressFill").style.width = `${pct}%`;
+      }
+
+      batchRunning = false;
+      document.getElementById("batchAbortBtn").style.display = "none";
+      document.getElementById("batchCancelBtn").style.display = "inline-flex";
+      document.getElementById("batchProgressLabel").textContent =
+        `일괄 생성 완료 — 총 ${totalCreated}개 생성` + (failedItems > 0 ? ` (${failedItems}종 실패)` : "");
+
+      const firstVid = batchResults.length > 0 ? batchResults[0].version_id : currentVersionId;
+      await refreshState(firstVid, targetProjectId);
+
+      // Enrich tray items with exact duration & review status from refreshed state
+      for (const r of batchResults) {
+        const v = versionMap[r.version_id];
+        if (v) {
+          r.duration_ms = v.duration_ms;
+          r.qa_verdict = (v.qa && v.qa.verdict) || r.qa_verdict;
+          r.approved = v.review_status === "approved";
+        }
+      }
+
+      if (batchResults.length > 0) {
+        document.getElementById("batchQuoteBox").classList.remove("visible");
+        batchTrayCollapsed = false;
+        renderBatchTray();
+        showToast(`일괄 생성 완료: 총 ${batchResults.length}개 사운드가 준비되었습니다.`);
+      } else {
+        showToast("일괄 생성된 사운드가 없습니다.", true);
+      }
+    }
+
+    function stopBatchTrayAudio() {
+      trayPlayAllActive = false;
+      if (trayAudioSource) {
+        try {
+          trayAudioSource.onended = null;
+          trayAudioSource.stop();
+          trayAudioSource.disconnect();
+        } catch {}
+        trayAudioSource = null;
+      }
+      trayPlayingIdx = -1;
+      const allBtn = document.getElementById("batchPlayAllBtn");
+      if (allBtn) allBtn.textContent = "▶ 전체 순서대로 듣기";
+      renderBatchTray();
+    }
+
+    async function playBatchTrayItem(idx, chainNext = false) {
+      const item = batchResults[idx];
+      if (!item) { stopBatchTrayAudio(); return; }
+      if (!chainNext && trayPlayingIdx === idx && trayAudioSource) {
+        stopBatchTrayAudio();
+        return;
+      }
+      stopAudio();
+      if (trayAudioSource) {
+        try {
+          trayAudioSource.onended = null;
+          trayAudioSource.stop();
+          trayAudioSource.disconnect();
+        } catch {}
+        trayAudioSource = null;
+      }
+      try {
+        const buf = await loadAudioBuffer(item.version_id);
+        const src = audioCtx.createBufferSource();
+        src.buffer = buf;
+        src.connect(masterGain);
+        trayAudioSource = src;
+        trayPlayingIdx = idx;
+        renderBatchTray();
+        src.onended = () => {
+          if (trayAudioSource === src) {
+            trayAudioSource = null;
+            trayPlayingIdx = -1;
+            if (chainNext && trayPlayAllActive && idx + 1 < batchResults.length) {
+              playBatchTrayItem(idx + 1, true);
+            } else {
+              trayPlayAllActive = false;
+              const allBtn = document.getElementById("batchPlayAllBtn");
+              if (allBtn) allBtn.textContent = "▶ 전체 순서대로 듣기";
+              renderBatchTray();
+            }
+          }
+        };
+        src.start(0);
+      } catch (err) {
+        showToast("재생 실패: " + err.message, true);
+        stopBatchTrayAudio();
+      }
+    }
+
+    function togglePlayAllBatchTray() {
+      if (trayPlayAllActive) {
+        stopBatchTrayAudio();
+        return;
+      }
+      if (batchResults.length === 0) return;
+      trayPlayAllActive = true;
+      document.getElementById("batchPlayAllBtn").textContent = "■ 순차 재생 정지";
+      playBatchTrayItem(0, true);
+    }
+
+    async function approveBatchTrayItem(idx) {
+      const item = batchResults[idx];
+      if (!item) return;
+      try {
+        await api(`/api/versions/${encodeURIComponent(item.version_id)}/review`, {
+          method: "POST",
+          headers: projectHeaders({ "Content-Type": "application/json" }, item.project_id),
+          body: JSON.stringify({ approve: true, note: "Batch approved", tags: [] }),
+        });
+        item.approved = true;
+        renderBatchTray();
+        showToast(`승인됨: ${item.version_id}`);
+        await refreshState(currentVersionId, activeProjectId);
+      } catch (err) {
+        showToast("승인 실패: " + err.message, true);
+      }
+    }
+
+    async function openBatchTrayInEditor(idx) {
+      const item = batchResults[idx];
+      if (!item) return;
+      stopBatchTrayAudio();
+      if (item.project_id && item.project_id !== activeProjectId) {
+        await switchProject(item.project_id, item.version_id);
+      } else {
+        await selectVersion(item.version_id);
+      }
+      const stage = document.getElementById("editorStage");
+      if (stage) stage.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    function toggleBatchTrayBody() {
+      batchTrayCollapsed = !batchTrayCollapsed;
+      renderBatchTray();
+    }
+
+    function closeBatchTray() {
+      stopBatchTrayAudio();
+      batchResults = [];
+      document.getElementById("batchReviewTray").style.display = "none";
+    }
+
+    function renderBatchTray() {
+      const tray = document.getElementById("batchReviewTray");
+      if (!tray) return;
+      if (batchResults.length === 0) {
+        tray.style.display = "none";
+        return;
+      }
+      tray.style.display = "block";
+      document.getElementById("batchTrayBadge").textContent = `${batchResults.length}개`;
+      const cBtn = document.getElementById("batchTrayCollapseBtn");
+      if (cBtn) cBtn.textContent = batchTrayCollapsed ? "펼치기" : "접기";
+      const list = document.getElementById("batchTrayList");
+      list.style.display = batchTrayCollapsed ? "none" : "flex";
+      list.innerHTML = "";
+
+      batchResults.forEach((item, idx) => {
+        const isPlaying = trayPlayingIdx === idx;
+        const row = document.createElement("div");
+        row.className = "batch-tray-item" + (isPlaying ? " playing" : "");
+
+        const left = document.createElement("div");
+        left.className = "batch-tray-left";
+
+        const playBtn = document.createElement("button");
+        playBtn.type = "button";
+        playBtn.className = isPlaying ? "accent sm" : "sm";
+        playBtn.textContent = isPlaying ? "■ 정지" : "▶ 듣기";
+        playBtn.onclick = () => playBatchTrayItem(idx, false);
+
+        const info = document.createElement("div");
+        info.className = "batch-tray-info";
+        const title = document.createElement("div");
+        title.className = "batch-tray-title";
+        title.textContent = `${item.prompt} (${item.version_id})`;
+        const sub = document.createElement("div");
+        sub.className = "batch-tray-sub";
+        const durTxt = item.duration_ms ? fmtDur(item.duration_ms) : "";
+        const qaTxt = item.qa_verdict === "pass" ? "QA 통과" : "QA 확인";
+        sub.textContent = [item.modality, durTxt, qaTxt].filter(Boolean).join(" · ");
+        info.append(title, sub);
+
+        left.append(playBtn, info);
+
+        const acts = document.createElement("div");
+        acts.className = "row";
+        acts.style.gap = "6px";
+
+        const appBtn = document.createElement("button");
+        appBtn.type = "button";
+        appBtn.className = item.approved ? "approve sm" : "ghost sm";
+        appBtn.textContent = item.approved ? "✓ 승인됨" : "✓ 승인";
+        appBtn.disabled = !!item.approved;
+        appBtn.onclick = () => approveBatchTrayItem(idx);
+
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "sm";
+        editBtn.textContent = "파형·EQ 편집";
+        editBtn.onclick = () => openBatchTrayInEditor(idx);
+
+        acts.append(appBtn, editBtn);
+        row.append(left, acts);
+        list.appendChild(row);
+      });
     }
 
     function autoFillUploadSlug(inputEl) {
@@ -3530,7 +4542,9 @@
       try {
         const res = await api("/api/ingest", { method: "POST", body: fd });
         document.getElementById("uploadModal").close();
-        collapsedSets.delete(document.getElementById("upSet").value.trim() || "custom");
+        collapsedSets.delete(
+          setCollapseKey(activeProjectId, document.getElementById("upSet").value.trim() || "custom")
+        );
         saveCollapsedSets();
         showToast(`업로드 완료: ${res.version.id}`);
         await refreshState(res.version.id);
@@ -3589,7 +4603,10 @@
           }),
         });
         assignSlot("A", false);
-        showToast(`새 버전 저장됨: ${res.version.id} (원본 보존됨)`);
+        // Ensure parent version stays expanded so newly saved child edit appears right underneath it
+        collapsedVersions.delete(verCollapseKey(activeProjectId, currentVersionId));
+        saveCollapsedVersions();
+        showToast(`새 버전 저장됨: ${res.version.id} (원본 하위 버전으로 저장됨)`);
         // Reset live EQ to flat so the newly saved version isn't double-EQ'd during playback
         applyEqPreset("flat");
         document.getElementById("gainDb").value = 0;

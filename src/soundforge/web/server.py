@@ -17,6 +17,7 @@ import tempfile
 import threading
 from collections.abc import Callable
 from contextvars import ContextVar
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
 
@@ -75,6 +76,17 @@ class SmartEstimateRequest(BaseModel):
     bpm: int | None = Field(default=None, ge=40, le=240)
     loop_crossfade_ms: float | None = Field(default=None, ge=0.0, le=5000.0)
     oversample_factor: int | None = Field(default=None, ge=1, le=3)
+
+
+class BatchEstimateItemRequest(BaseModel):
+    prompt: str = Field(..., min_length=1)
+    count: int = Field(default=1, ge=1, le=3)
+    duration_sec: float | None = Field(default=None, gt=0.0, le=300.0)
+    modality_override: Literal["sfx", "bgm", "ambience"] | None = None
+
+
+class BatchEstimateRequest(BaseModel):
+    items: list[BatchEstimateItemRequest] = Field(..., min_length=1, max_length=20)
 
 
 class EstimateSfxRequest(BaseModel):
@@ -863,6 +875,78 @@ def create_web_app(
             RuntimeError,
         ) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @web_app.post("/api/batch-estimate")
+    def batch_estimate(req: BatchEstimateRequest) -> dict[str, Any]:
+        svc = _svc()
+        results: list[dict[str, Any]] = []
+        valid_count = 0
+        total_candidates = 0
+        total_cost = Decimal("0")
+
+        for idx, item in enumerate(req.items):
+            prompt_clean = item.prompt.strip()
+            if not prompt_clean:
+                results.append(
+                    {
+                        "index": idx,
+                        "prompt": item.prompt,
+                        "count": item.count,
+                        "ok": False,
+                        "estimate": None,
+                        "error": "프롬프트가 비어 있습니다.",
+                    }
+                )
+                continue
+            try:
+                est = svc.smart_estimate(
+                    prompt=prompt_clean,
+                    count=item.count,
+                    duration_sec=item.duration_sec,
+                    modality_override=item.modality_override,
+                    http_client=worker_http_client,
+                )
+                valid_count += 1
+                total_candidates += int(est.get("candidate_count") or item.count)
+                try:
+                    total_cost += Decimal(str(est.get("estimated_max_usd") or "0"))
+                except Exception:
+                    pass
+                results.append(
+                    {
+                        "index": idx,
+                        "prompt": prompt_clean,
+                        "count": item.count,
+                        "ok": True,
+                        "estimate": est,
+                        "error": None,
+                    }
+                )
+            except (
+                PromptGuardrailError,
+                CommercialPolicyError,
+                BudgetExceededError,
+                KeyError,
+                ValueError,
+                RuntimeError,
+            ) as exc:
+                results.append(
+                    {
+                        "index": idx,
+                        "prompt": prompt_clean,
+                        "count": item.count,
+                        "ok": False,
+                        "estimate": None,
+                        "error": str(exc),
+                    }
+                )
+
+        return {
+            "items": results,
+            "valid_count": valid_count,
+            "total_candidates": total_candidates,
+            "total_estimated_cost_usd": str(total_cost.quantize(Decimal("0.0001"))),
+        }
 
     @web_app.post("/api/sfx/estimate")
     def estimate_sfx(req: EstimateSfxRequest) -> dict[str, Any]:
