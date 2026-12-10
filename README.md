@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="src/soundforge/web/static/icon-192.png" width="56" height="56" alt="CueCraft Studio Icon" />
+</p>
+
 # CueCraft Studio
 
 상업용 게임 개발을 위한 **AI 사운드(SFX · BGM) 제작, 실시간 파형·EQ 편집, 취향 학습, Unity 안전 내보내기 스튜디오**입니다.

@@ -4,6 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CueCraft Studio</title>
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png" />
+  <link rel="apple-touch-icon" href="/static/icon-192.png" />
   <style>
     :root {
       color-scheme: dark;
@@ -82,14 +85,19 @@
       min-width: 0;
     }
     .brand-logo {
-      width: 26px;
-      height: 26px;
-      border-radius: 8px;
-      background: linear-gradient(135deg, #f4f4f5 0%, #a5b4fc 100%);
-      color: #09090b;
-      display: grid;
-      place-items: center;
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      overflow: hidden;
+      background: #09090b;
+      border: 1px solid rgba(255, 255, 255, 0.12);
       flex-shrink: 0;
+    }
+    .brand-logo img {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: cover;
     }
     .brand-name {
       font-weight: 650;
@@ -1057,10 +1065,8 @@
   <!-- Minimal Frontier Top Bar -->
   <header>
     <div class="brand">
-      <div class="brand-logo" aria-hidden="true">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
-          <path d="M4 12v0M8 8v8M12 4v16M16 9v6M20 12v0"/>
-        </svg>
+      <div class="brand-logo">
+        <img src="/static/icon-192.png" alt="CueCraft Studio" width="28" height="28" />
       </div>
       <span class="brand-name">CueCraft Studio</span>
       <span class="brand-sep">/</span>

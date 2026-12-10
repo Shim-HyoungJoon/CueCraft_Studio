@@ -213,6 +213,12 @@ def _compute_waveform_peaks(audio_path: Path, buckets: int = 360) -> dict[str, A
 
 _AUTH_COOKIE_NAME = "cuecraft_auth"
 _USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,23}$")
+_PUBLIC_STATIC_ICONS: dict[str, tuple[str, str]] = {
+    "/favicon.ico": ("favicon.ico", "image/x-icon"),
+    "/static/favicon-32.png": ("favicon-32.png", "image/png"),
+    "/static/icon-192.png": ("icon-192.png", "image/png"),
+    "/static/icon-512.png": ("icon-512.png", "image/png"),
+}
 
 
 def _normalize_username(raw: str) -> str:
@@ -281,6 +287,9 @@ def _render_login_html(*, multi_user: bool, require_password: bool = True) -> st
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CueCraft Studio — 팀 로그인</title>
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png" />
+  <link rel="apple-touch-icon" href="/static/icon-192.png" />
   <style>
     :root {{ color-scheme: dark; }}
     * {{ box-sizing: border-box; }}
@@ -296,9 +305,10 @@ def _render_login_html(*, multi_user: bool, require_password: bool = True) -> st
     }}
     .brand {{ display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }}
     .logo {{
-      width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
-      background: linear-gradient(135deg, #f4f4f5 0%, #a5b4fc 100%); color: #09090b;
+      width: 32px; height: 32px; border-radius: 8px; overflow: hidden; flex-shrink: 0;
+      border: 1px solid rgba(255,255,255,0.12); background: #09090b;
     }}
+    .logo img {{ width: 100%; height: 100%; display: block; object-fit: cover; }}
     h1 {{ font-size: 16px; margin: 0; font-weight: 650; letter-spacing: -0.02em; }}
     p {{ font-size: 12.5px; color: #b8b8c2; margin: 0 0 18px; line-height: 1.5; }}
     .lbl {{ display: block; font-size: 11.5px; color: #a1a1aa; margin: 0 0 6px; font-weight: 500; }}
@@ -323,10 +333,7 @@ def _render_login_html(*, multi_user: bool, require_password: bool = True) -> st
   <form class="card" onsubmit="submitLogin(event)">
     <div class="brand">
       <div class="logo">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none"
-             stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
-          <path d="M4 12v0M8 8v8M12 4v16M16 9v6M20 12v0"/>
-        </svg>
+        <img src="/static/icon-192.png" alt="CueCraft Studio" width="32" height="32" />
       </div>
       <h1>CueCraft Studio</h1>
     </div>
@@ -493,7 +500,11 @@ def create_web_app(
         path = request.url.path
         root_tok = None
         user_tok = None
-        if auth_enabled and path not in ("/api/auth/login", "/api/healthz"):
+        if (
+            auth_enabled
+            and path not in ("/api/auth/login", "/api/healthz")
+            and path not in _PUBLIC_STATIC_ICONS
+        ):
             cookie_val = request.cookies.get(_AUTH_COOKIE_NAME, "")
             if is_multi_user:
                 username = _verify_user_token(signing_secret, cookie_val)
@@ -606,6 +617,32 @@ def create_web_app(
         resp = JSONResponse({"authenticated": False})
         resp.delete_cookie(key=_AUTH_COOKIE_NAME, path="/")
         return resp
+
+    @web_app.get("/favicon.ico")
+    def favicon() -> FileResponse:
+        icon_path = STATIC_DIR / "favicon.ico"
+        if not icon_path.is_file():
+            raise HTTPException(status_code=404, detail="Favicon not found.")
+        return FileResponse(
+            icon_path,
+            media_type="image/x-icon",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+
+    @web_app.get("/static/{asset_name}")
+    def static_icon(asset_name: str) -> FileResponse:
+        spec = _PUBLIC_STATIC_ICONS.get(f"/static/{asset_name}")
+        if spec is None:
+            raise HTTPException(status_code=404, detail="Static asset not found.")
+        filename, media_type = spec
+        asset_path = STATIC_DIR / filename
+        if not asset_path.is_file():
+            raise HTTPException(status_code=404, detail="Static asset missing.")
+        return FileResponse(
+            asset_path,
+            media_type=media_type,
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
 
     @web_app.get("/", response_class=HTMLResponse)
     def index() -> HTMLResponse:
