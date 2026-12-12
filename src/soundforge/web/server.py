@@ -10,7 +10,6 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-import math
 import os
 import re
 import tempfile
@@ -24,16 +23,15 @@ from pathlib import Path
 from typing import Any, Literal
 
 import httpx
-import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
+from soundforge.core.dsp import compute_and_cache_waveform_peaks, ensure_web_preview_proxy
 from soundforge.core.exporter import ExportError
 from soundforge.core.generation import PromptGuardrailError
 from soundforge.core.models import ArtStyle, ProcessOptions, TargetPlatform
 from soundforge.core.presets import BUILTIN_PRESETS
-from soundforge.core.qa import decode_audio_samples, probe_audio_metadata
 from soundforge.core.recommender import infer_modality_from_prompt
 from soundforge.core.service import SoundForgeService
 from soundforge.core.storage import BudgetExceededError, IdempotencyConflictError
@@ -256,23 +254,8 @@ class ExportVersionRequest(BaseModel):
 
 
 def _compute_waveform_peaks(audio_path: Path, buckets: int = 360) -> dict[str, Any]:
-    """Compute lightweight min/max peak envelopes for high-DPI canvas rendering."""
-    probe = probe_audio_metadata(audio_path)
-    samples, sr = decode_audio_samples(audio_path, probe)
-    mono = np.mean(samples, axis=1) if samples.ndim == 2 else samples
-    total = int(mono.shape[0])
-    duration_ms = round((total / sr) * 1000.0, 2) if sr > 0 else float(probe.duration_ms)
-    if total == 0:
-        return {"duration_ms": 0.0, "sample_rate": sr, "peaks": []}
-
-    count = max(32, min(buckets, total))
-    edges = np.linspace(0, total, count + 1, dtype=int)
-    peaks: list[float] = []
-    for i in range(count):
-        seg = mono[edges[i] : edges[i + 1]]
-        val = float(np.max(np.abs(seg))) if seg.size > 0 else 0.0
-        peaks.append(round(val if math.isfinite(val) else 0.0, 4))
-    return {"duration_ms": duration_ms, "sample_rate": sr, "peaks": peaks}
+    """Compute (or load cached) min/max peak envelopes for high-DPI canvas rendering."""
+    return compute_and_cache_waveform_peaks(audio_path, buckets=buckets)
 
 
 _AUTH_COOKIE_NAME = "cuecraft_auth"
@@ -1392,13 +1375,15 @@ def create_web_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @web_app.get("/api/versions/{version_id:path}/audio")
-    def stream_version_audio(version_id: str, request: Request) -> Response:
+    def stream_version_audio(
+        version_id: str, request: Request, preview: bool = False
+    ) -> Response:
         svc = _svc()
         try:
             ver = svc.store.get_version(version_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        etag = f'"{ver.sha256}"'
+        etag = f'"{ver.sha256}-prev"' if preview else f'"{ver.sha256}"'
         cache_headers = {
             "ETag": etag,
             "Cache-Control": "private, max-age=86400, immutable",
@@ -1408,6 +1393,15 @@ def create_web_app(
         audio_path = (svc.paths.agent_dir / ver.rel_path).resolve()
         if not audio_path.is_file():
             raise HTTPException(status_code=404, detail="Audio file missing in workspace.")
+        if preview:
+            serve_path, media, is_proxy = ensure_web_preview_proxy(audio_path)
+            cache_headers["X-SoundForge-Preview"] = "proxy" if is_proxy else "original"
+            return FileResponse(
+                serve_path,
+                media_type=media,
+                filename=serve_path.name,
+                headers=cache_headers,
+            )
         media = "audio/wav" if audio_path.suffix.lower() == ".wav" else "application/octet-stream"
         if audio_path.suffix.lower() == ".ogg":
             media = "audio/ogg"

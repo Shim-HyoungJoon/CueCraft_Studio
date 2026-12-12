@@ -477,3 +477,173 @@ def process_audio_file(
         "preset_id": preset.preset_id if preset is not None else None,
         "preset_revision": preset.revision if preset is not None else None,
     }
+
+
+PREVIEW_MIN_BYTES = 512 * 1024  # Transcode WAV >= 512 KB into lightweight 192kbps web preview
+
+
+def _media_type_for_path(path: Path) -> str:
+    suf = path.suffix.lower()
+    if suf == ".wav":
+        return "audio/wav"
+    if suf == ".mp3":
+        return "audio/mpeg"
+    if suf == ".m4a":
+        return "audio/mp4"
+    if suf == ".ogg":
+        return "audio/ogg"
+    return "application/octet-stream"
+
+
+def preview_cache_paths(audio_path: Path) -> tuple[Path, Path]:
+    """Return candidate sidecar preview paths (.preview.mp3, .preview.m4a) for a workspace audio."""
+    return (
+        audio_path.with_name(f"{audio_path.stem}.preview.mp3"),
+        audio_path.with_name(f"{audio_path.stem}.preview.m4a"),
+    )
+
+
+def waveform_cache_path(audio_path: Path, *, buckets: int = 420) -> Path:
+    """Return sidecar JSON path for precomputed waveform peaks."""
+    return audio_path.with_name(f"{audio_path.stem}.wf{int(buckets)}.json")
+
+
+def ensure_web_preview_proxy(
+    audio_path: Path, *, min_bytes: int = PREVIEW_MIN_BYTES
+) -> tuple[Path, str, bool]:
+    """Return `(file_path, media_type, is_preview_proxy)` optimized for fast browser playback.
+
+    - Lossless download/export ALWAYS uses the original 24-bit WAV (`audio_path`).
+    - Small files (<512 KB, e.g. short UI/combat SFX) or already-compressed files are served
+      verbatim with zero transcode overhead and exact sample precision.
+    - Large WAVs (e.g. 17-35 MB 24-bit BGM) are transcoded once into a 192kbps MP3 (or AAC
+      fallback) sidecar (~12x smaller, ~1.4 MB for 60s) and cached atomically on disk.
+    """
+    if not audio_path.is_file():
+        raise FileNotFoundError(f"Audio file not found: {audio_path}")
+
+    suf = audio_path.suffix.lower()
+    if suf in (".mp3", ".m4a", ".ogg", ".opus"):
+        return audio_path, _media_type_for_path(audio_path), False
+
+    try:
+        st = audio_path.stat()
+    except OSError:
+        return audio_path, _media_type_for_path(audio_path), False
+
+    if st.st_size < min_bytes:
+        return audio_path, _media_type_for_path(audio_path), False
+
+    mp3_path, m4a_path = preview_cache_paths(audio_path)
+    for cand, mime in ((mp3_path, "audio/mpeg"), (m4a_path, "audio/mp4")):
+        try:
+            if (
+                cand.is_file()
+                and cand.stat().st_size > 1024
+                and cand.stat().st_mtime >= st.st_mtime
+            ):
+                return cand, mime, True
+        except OSError:
+            continue
+
+    # Transcode atomically to 192kbps MP3 (universal Chrome/Firefox/Safari WebAudio decode)
+    # with LAME Xing header for accurate padding trim; fall back to AAC/M4A if needed.
+    attempts = (
+        (
+            mp3_path,
+            "audio/mpeg",
+            [
+                "-i",
+                str(audio_path),
+                "-vn",
+                "-c:a",
+                "libmp3lame",
+                "-b:a",
+                "192k",
+                "-write_xing",
+                "1",
+            ],
+        ),
+        (
+            m4a_path,
+            "audio/mp4",
+            [
+                "-i",
+                str(audio_path),
+                "-vn",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-movflags",
+                "+faststart",
+            ],
+        ),
+    )
+    for dest, mime, enc_args in attempts:
+        tmp = dest.with_name(f".prev_tmp_{uuid.uuid4().hex[:8]}{dest.suffix}")
+        try:
+            _run_ffmpeg([*enc_args, str(tmp)])
+            if tmp.is_file() and tmp.stat().st_size > 1024:
+                os.replace(tmp, dest)
+                return dest, mime, True
+        except Exception:
+            if tmp.exists():
+                tmp.unlink(missing_ok=True)
+            continue
+
+    return audio_path, _media_type_for_path(audio_path), False
+
+
+def compute_and_cache_waveform_peaks(audio_path: Path, *, buckets: int = 420) -> dict[str, Any]:
+    """Compute (or load cached) min/max peak envelopes for instant high-DPI waveform rendering."""
+    eff_buckets = max(32, min(2048, int(buckets)))
+    wf_path = waveform_cache_path(audio_path, buckets=eff_buckets)
+    try:
+        if (
+            wf_path.is_file()
+            and audio_path.is_file()
+            and wf_path.stat().st_mtime >= audio_path.stat().st_mtime
+        ):
+            cached = json.loads(wf_path.read_text(encoding="utf-8"))
+            if isinstance(cached, dict) and isinstance(cached.get("peaks"), list):
+                return cached
+    except Exception:
+        pass
+
+    probe = probe_audio_metadata(audio_path)
+    samples, sr = decode_audio_samples(audio_path, probe)
+    mono = np.mean(samples, axis=1) if samples.ndim == 2 else samples
+    total = int(mono.shape[0])
+    duration_ms = round((total / sr) * 1000.0, 2) if sr > 0 else float(probe.duration_ms)
+    if total == 0:
+        result: dict[str, Any] = {"duration_ms": 0.0, "sample_rate": sr, "peaks": []}
+    else:
+        count = max(1, min(eff_buckets, total))
+        edges = np.linspace(0, total, count + 1, dtype=int)
+        abs_mono = np.abs(mono)
+        # Fast vectorized bucket peak reduction (strictly increasing indices < total)
+        valid_starts = edges[:-1]
+        bucket_max = np.maximum.reduceat(abs_mono, valid_starts)
+        peaks = [round(float(v) if math.isfinite(float(v)) else 0.0, 4) for v in bucket_max]
+        result = {"duration_ms": duration_ms, "sample_rate": sr, "peaks": peaks}
+
+    try:
+        tmp = wf_path.with_name(f".wf_tmp_{uuid.uuid4().hex[:8]}.json")
+        tmp.write_text(json.dumps(result, separators=(",", ":")), encoding="utf-8")
+        os.replace(tmp, wf_path)
+    except Exception:
+        pass
+    return result
+
+
+def warm_playback_caches(audio_path: Path, *, buckets: int = 420) -> None:
+    """Pre-generate lightweight web preview proxy + waveform JSON right after audio creation."""
+    try:
+        compute_and_cache_waveform_peaks(audio_path, buckets=buckets)
+    except Exception:
+        pass
+    try:
+        ensure_web_preview_proxy(audio_path)
+    except Exception:
+        pass

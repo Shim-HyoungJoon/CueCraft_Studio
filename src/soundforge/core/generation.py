@@ -15,6 +15,7 @@ from typing import Any, Literal
 import httpx
 import numpy as np
 
+from soundforge.core.dsp import warm_playback_caches
 from soundforge.core.embeddings import (
     CLAP_MODEL_KEY,
     EmbeddingResult,
@@ -617,6 +618,7 @@ def execute_sfx_job(
             terms_checked_at=utc_now_iso(),
             candidate_group_id=job.id,
             sound_category=sound_category,
+            warm_preview=False,
         )
         for emb in precomputed_embeddings or []:
             service.store.upsert_audio_embedding(
@@ -647,6 +649,8 @@ def execute_sfx_job(
             )
             derived_ver_id = derived_ver.id
             final_qa = derived_qa
+        elif raw_qa.decode_verified:
+            warm_playback_caches((service.paths.agent_dir / raw_ver.rel_path).resolve())
 
         return CandidateGenerationResult(
             index=slot_idx,
@@ -1183,6 +1187,7 @@ def execute_bgm_job(
             terms_checked_at=utc_now_iso(),
             candidate_group_id=job.id,
             sound_category=sound_category,
+            warm_preview=False,
         )
         for emb in precomputed_embeddings or []:
             service.store.upsert_audio_embedding(

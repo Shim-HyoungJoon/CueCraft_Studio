@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from soundforge.core.compliance import render_compliance_report
-from soundforge.core.dsp import ingest_raw_bytes, process_audio_file
+from soundforge.core.dsp import ingest_raw_bytes, process_audio_file, warm_playback_caches
 from soundforge.core.embeddings import extract_acoustic_32d_from_file, vector_to_blob
 from soundforge.core.exporter import export_approved_version
 from soundforge.core.gdd import (
@@ -537,6 +537,7 @@ class SoundForgeService:
         edit_params: dict[str, Any] | None = None,
         candidate_group_id: str | None = None,
         sound_category: str | None = None,
+        warm_preview: bool = True,
     ) -> tuple[VersionRecord, QAReport]:
         """Ingest a local raw audio file verbatim as an immutable version + run QA."""
         bible = self.get_audio_bible()
@@ -640,6 +641,8 @@ class SoundForgeService:
                 )
             except Exception:
                 pass
+        if warm_preview and qa_report.decode_verified:
+            warm_playback_caches(dest_abs)
         self.store.write_manifest_snapshot(self.paths.manifest)
         return stored_ver, qa_report
 
@@ -769,6 +772,8 @@ class SoundForgeService:
                 )
             except Exception:
                 pass
+        if qa_report.decode_verified:
+            warm_playback_caches(dest_abs)
         self.store.write_manifest_snapshot(self.paths.manifest)
         return stored_ver, qa_report
 
@@ -810,6 +815,16 @@ class SoundForgeService:
                     candidate_dirs.add(abs_path.parent)
                 except OSError:
                     pass
+            # Also remove lightweight playback preview & waveform JSON sidecar caches
+            if abs_path.parent.is_dir():
+                for pat in (f"{abs_path.stem}.preview.*", f"{abs_path.stem}.wf*.json"):
+                    for sidecar in abs_path.parent.glob(pat):
+                        if sidecar.is_file():
+                            try:
+                                sidecar.unlink()
+                                candidate_dirs.add(sidecar.parent)
+                            except OSError:
+                                pass
         for folder in sorted(candidate_dirs, key=lambda p: len(p.parts), reverse=True):
             if folder != workspace_root:
                 try:

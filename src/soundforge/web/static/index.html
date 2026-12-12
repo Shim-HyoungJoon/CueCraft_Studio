@@ -2587,6 +2587,10 @@
     let activeCompPreset = "off";
 
     let bufferCache = {};
+    let rawAudioCache = {};
+    let bufferPromises = {};
+    const BUFFER_CACHE_MAX = 24;
+    let playLoadSeq = 0;
     let activeSource = null;
     let playAnimId = null;
     let playheadMs = null;
@@ -2613,7 +2617,7 @@
       return (n > 0 ? "+" : "") + n.toFixed(1) + " dB";
     }
 
-    async function ensureAudioCtx() {
+    async function ensureAudioCtx(resume = true) {
       if (!audioCtx) {
         audioCtx = new (window.AudioContext || window.webkitAudioContext)();
         masterGain = audioCtx.createGain();
@@ -2680,7 +2684,7 @@
 
         syncLiveAudioChain();
       }
-      if (audioCtx.state === "suspended") {
+      if (resume && audioCtx.state === "suspended") {
         await audioCtx.resume();
       }
     }
@@ -4329,7 +4333,10 @@
           : "승인 후 게임 폴더로 내보내거나, 바로 파일로 다운로드할 수 있습니다.";
       }
 
+      // Start background audio prefetch in parallel with cached waveform fetch so Play is instant
+      prefetchAudioBuffer(versionId);
       waveData = await api(`/api/versions/${encodeURIComponent(versionId)}/waveform?buckets=420`);
+      if (currentVersionId !== versionId) return;
       const durMs = Math.max(20, Math.round(waveData.duration_ms));
       document.getElementById("trimStartRange").max = durMs;
       document.getElementById("trimEndRange").max = durMs;
@@ -4344,26 +4351,87 @@
       if (activeDeckTab === "eq") drawEqCurve();
     }
 
-    async function loadAudioBuffer(versionId) {
-      const cacheKey = `${activeProjectId}::${versionId}`;
-      if (bufferCache[cacheKey]) return bufferCache[cacheKey];
-      await ensureAudioCtx();
-      const resp = await fetch(`/api/versions/${encodeURIComponent(versionId)}/audio`, {
-        headers: projectHeaders(),
-      });
-      if (!resp.ok) throw new Error(`오디오 로드 실패 (${resp.status})`);
-      const arr = await resp.arrayBuffer();
-      const buf = await audioCtx.decodeAudioData(arr.slice(0));
+    function putBufferCache(cacheKey, buf) {
       bufferCache[cacheKey] = buf;
-      return buf;
+      delete rawAudioCache[cacheKey];
+      const keys = Object.keys(bufferCache);
+      if (keys.length > BUFFER_CACHE_MAX) {
+        delete bufferCache[keys[0]];
+      }
     }
 
-    function updatePlayBtn(playing) {
+    async function loadAudioBuffer(versionId, opts = {}) {
+      const { background = false } = opts;
+      const cacheKey = `${activeProjectId}::${versionId}`;
+      if (bufferCache[cacheKey]) return bufferCache[cacheKey];
+      if (!background) {
+        await ensureAudioCtx(true);
+        if (rawAudioCache[cacheKey]) {
+          const cachedArr = rawAudioCache[cacheKey];
+          const buf = await audioCtx.decodeAudioData(cachedArr.slice(0));
+          putBufferCache(cacheKey, buf);
+          return buf;
+        }
+      }
+      if (bufferPromises[cacheKey]) {
+        const res = await bufferPromises[cacheKey];
+        if (bufferCache[cacheKey]) return bufferCache[cacheKey];
+        if (!background && rawAudioCache[cacheKey]) {
+          await ensureAudioCtx(true);
+          const buf = await audioCtx.decodeAudioData(rawAudioCache[cacheKey].slice(0));
+          putBufferCache(cacheKey, buf);
+          return buf;
+        }
+        return res;
+      }
+
+      const fetchUrl = `/api/versions/${encodeURIComponent(versionId)}/audio?preview=1`;
+      const reqHeaders = projectHeaders();
+      const promise = (async () => {
+        const resp = await fetch(fetchUrl, { headers: reqHeaders });
+        if (!resp.ok) throw new Error(`오디오 로드 실패 (${resp.status})`);
+        const arr = await resp.arrayBuffer();
+        rawAudioCache[cacheKey] = arr;
+        try {
+          await ensureAudioCtx(!background);
+          const buf = await audioCtx.decodeAudioData(arr.slice(0));
+          putBufferCache(cacheKey, buf);
+          return buf;
+        } catch (decodeErr) {
+          // If strict autoplay policy prevented pre-gesture AudioContext decode, keep raw bytes
+          // cached in RAM so clicking Play decodes instantaneously with zero network delay.
+          if (background) return null;
+          throw decodeErr;
+        }
+      })();
+
+      bufferPromises[cacheKey] = promise;
+      try {
+        return await promise;
+      } finally {
+        if (bufferPromises[cacheKey] === promise) delete bufferPromises[cacheKey];
+      }
+    }
+
+    function prefetchAudioBuffer(versionId) {
+      if (!versionId) return;
+      const cacheKey = `${activeProjectId}::${versionId}`;
+      if (bufferCache[cacheKey] || bufferPromises[cacheKey]) return;
+      loadAudioBuffer(versionId, { background: true }).catch(() => {});
+    }
+
+    function updatePlayBtn(playing, loading = false) {
       const btn = document.getElementById("playToggleBtn");
-      btn.textContent = playing ? "■ 정지 (Space)" : "▶ 재생 (Space)";
+      if (!btn) return;
+      if (loading) {
+        btn.textContent = "⏳ 불러오는 중...";
+      } else {
+        btn.textContent = playing ? "■ 정지 (Space)" : "▶ 재생 (Space)";
+      }
     }
 
     function stopAudio() {
+      playLoadSeq++;
       if (playAnimId) { cancelAnimationFrame(playAnimId); playAnimId = null; }
       playheadMs = null;
       if (activeSource) {
@@ -4386,13 +4454,25 @@
 
     async function playRange(versionId, startSec, endSec, loopFlag = false) {
       if (!versionId) return;
+      const mySeq = ++playLoadSeq;
       try {
         if (trayAudioSource) stopBatchTrayAudio();
-        stopAudio();
-        await ensureAudioCtx();
+        if (activeSource) {
+          try {
+            activeSource.onended = null;
+            activeSource.stop();
+            activeSource.disconnect();
+          } catch {}
+          activeSource = null;
+        }
+        if (playAnimId) { cancelAnimationFrame(playAnimId); playAnimId = null; }
+        const cacheKey = `${activeProjectId}::${versionId}`;
+        if (!bufferCache[cacheKey]) updatePlayBtn(false, true);
+        await ensureAudioCtx(true);
         syncLiveAudioChain();
         applyLufsMatchGain(versionId);
         const buf = await loadAudioBuffer(versionId);
+        if (mySeq !== playLoadSeq || !buf) return;
         const src = audioCtx.createBufferSource();
         src.buffer = buf;
         src.loop = loopFlag;
@@ -4435,6 +4515,7 @@
         };
         playAnimId = requestAnimationFrame(tick);
       } catch (err) {
+        if (mySeq === playLoadSeq) updatePlayBtn(false);
         showToast("재생 오류: " + err.message, true);
       }
     }
@@ -5434,6 +5515,7 @@
         document.getElementById("batchQuoteBox").classList.remove("visible");
         batchTrayCollapsed = false;
         renderBatchTray();
+        for (const r of batchResults.slice(0, 2)) prefetchAudioBuffer(r.version_id);
         showToast(`일괄 생성 완료: 총 ${batchResults.length}개 사운드가 준비되었습니다.`);
       } else {
         showToast("일괄 생성된 사운드가 없습니다.", true);
