@@ -23,6 +23,7 @@ from soundforge.synth.dsp_ops import (
     apply_3band_eq,
     butter_filter,
     deharsh_highband,
+    mono_below_hz,
     rms_compress,
     room_reverb,
     true_peak_limit,
@@ -261,6 +262,9 @@ def process_audio_file(
     has_deharsh = bool(
         options.deharsh_amount is not None and float(options.deharsh_amount) > 1e-4
     )
+    has_mono_sub = bool(
+        options.mono_below_hz is not None and float(options.mono_below_hz) >= 25.0
+    )
     needs_two_pass = bool(
         options.attenuate_peak_to_preset
         or options.loop_crossfade_ms is not None
@@ -272,6 +276,7 @@ def process_audio_file(
         or has_eq_bands
         or has_compressor
         or has_deharsh
+        or has_mono_sub
         or (options.room_mix is not None and options.room_mix > 0.0)
     )
 
@@ -299,9 +304,13 @@ def process_audio_file(
                 if float(np.max(np.abs(dc_offset))) > 1e-4:
                     samples = samples - dc_offset
 
-            # 0) Optional EQ filters (HP/LP cut + 3-band shelf/peak EQ) & algorithmic room reverb
+            # 0) Optional EQ filters (HP/LP cut + sub-bass mono centering + 3-band EQ)
             if options.highpass_hz is not None and options.highpass_hz > 0:
                 samples = butter_filter(samples, sr, "highpass", options.highpass_hz, order=2)
+            if has_mono_sub and samples.shape[1] >= 2:
+                samples = mono_below_hz(
+                    samples, sr, cutoff_hz=float(options.mono_below_hz or 90.0)
+                )
             if has_eq_bands:
                 samples = apply_3band_eq(
                     samples,
@@ -461,6 +470,7 @@ def process_audio_file(
         "comp_release_ms": options.comp_release_ms if has_compressor else None,
         "comp_makeup_db": options.comp_makeup_db if has_compressor else None,
         "deharsh_amount": options.deharsh_amount if has_deharsh else None,
+        "mono_below_hz": options.mono_below_hz if has_mono_sub else None,
         "room_size": options.room_size,
         "room_mix": options.room_mix,
         "lufs_gain_applied_db": lufs_gain_applied_db if options.target_lufs is not None else None,

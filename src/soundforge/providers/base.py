@@ -147,6 +147,12 @@ class BaseAudioProvider(ABC):
         lyrics: str = "",
         negative_prompt: str | None = None,
         quality_mode: str = "ultra",
+        task_type: str = "text2music",
+        reference_audio_b64: str | None = None,
+        src_audio_b64: str | None = None,
+        audio_cover_strength: float = 0.72,
+        repainting_start: float | None = None,
+        repainting_end: float | None = None,
     ) -> GeneratedAudioArtifact:
         """Generate a single BGM/ambience candidate and return raw audio bytes."""
         raise NotImplementedError(

@@ -163,6 +163,42 @@ FEEDBACK_TAGS: dict[str, FeedbackTagSpec] = {
         label_ko="게임 톤 완벽 일치",
         label_en="Perfect game vibe",
     ),
+    "melody_monotonous": FeedbackTagSpec(
+        tag_id="melody_monotonous",
+        polarity="negative",
+        group="quality",
+        label_ko="멜로디 단조로움",
+        label_en="Monotonous / repetitive melody",
+        positive_cue="memorable expressive lead melody, rich harmonic progression",
+        negative_cue="repetitive, monotonous, static loop",
+    ),
+    "arrangement_cluttered": FeedbackTagSpec(
+        tag_id="arrangement_cluttered",
+        polarity="negative",
+        group="texture",
+        label_ko="편곡 과밀/복잡",
+        label_en="Cluttered / overcrowded arrangement",
+        positive_cue="clean transparent arrangement, spacious instrument separation",
+        negative_cue="overcrowded, chaotic, cluttered mix",
+    ),
+    "rhythm_unstable": FeedbackTagSpec(
+        tag_id="rhythm_unstable",
+        polarity="negative",
+        group="attack",
+        label_ko="박자/리듬 불안정",
+        label_en="Unstable rhythm / tempo drift",
+        positive_cue="tight steady rhythmic groove, rock-solid tempo",
+        negative_cue="off-beat, erratic tempo drift, sloppy timing",
+    ),
+    "unwanted_vocals": FeedbackTagSpec(
+        tag_id="unwanted_vocals",
+        polarity="negative",
+        group="quality",
+        label_ko="보컬/음성 혼입",
+        label_en="Unwanted vocals or speech",
+        positive_cue="pure instrumental performance, zero vocals",
+        negative_cue="vocals, singing, human voice, spoken words, choral lyrics",
+    ),
 }
 
 

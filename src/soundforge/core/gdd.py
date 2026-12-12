@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -21,7 +22,112 @@ SUPPORTED_GDD_EXTENSIONS: frozenset[str] = frozenset(
 )
 _MAX_GDD_FILE_BYTES = 15 * 1024 * 1024
 _MAX_DOC_CHARS = 24000
-_MAX_COMBINED_LLM_CHARS = 14000
+_MAX_COMBINED_LLM_CHARS = 9000
+
+_GDD_SIGNAL_KEYWORDS: tuple[str, ...] = (
+    "세계관",
+    "배경",
+    "분위기",
+    "아트",
+    "컨셉",
+    "사운드",
+    "음악",
+    "bgm",
+    "sfx",
+    "오디오",
+    "전투",
+    "장르",
+    "테마",
+    "감성",
+    "연출",
+    "world",
+    "setting",
+    "atmosphere",
+    "mood",
+    "art",
+    "visual",
+    "audio",
+    "sound",
+    "music",
+    "combat",
+    "genre",
+    "tone",
+    "theme",
+    "platform",
+    "style",
+)
+
+
+def _compress_gdd_for_llm(content: str, max_chars: int) -> str:
+    """Keep opening summary + highest audio/world-building signal paragraphs to cut LLM tokens."""
+    cleaned = content.strip()
+    if len(cleaned) <= max_chars:
+        return cleaned
+    paras = [p.strip() for p in re.split(r"\n{2,}", cleaned) if p.strip()]
+    if len(paras) <= 2:
+        return cleaned[:max_chars]
+
+    # Always keep the opening 1-2 paragraphs (title/elevator pitch)
+    chosen_idx: list[int] = [0]
+    used = len(paras[0])
+    scored: list[tuple[int, int]] = []
+    for idx in range(1, len(paras)):
+        low = paras[idx].lower()
+        hits = sum(1 for kw in _GDD_SIGNAL_KEYWORDS if kw in low)
+        # Mildly favor earlier overview sections when ties occur
+        score = hits * 10 + (3 if idx < 5 else 0)
+        scored.append((score, idx))
+    scored.sort(key=lambda pair: (-pair[0], pair[1]))
+
+    for _score, idx in scored:
+        plen = len(paras[idx])
+        if used + plen + 2 > max_chars:
+            continue
+        chosen_idx.append(idx)
+        used += plen + 2
+        if used >= int(max_chars * 0.94):
+            break
+
+    chosen_idx.sort()
+    return "\n\n".join(paras[i] for i in chosen_idx)[:max_chars]
+
+
+def _gdd_cache_path() -> Path:
+    base = os.environ.get("SOUNDFORGE_HOME", "").strip()
+    root = Path(base) if base else (Path.home() / ".soundforge")
+    return root / "gdd_analysis_cache.json"
+
+
+def _load_gdd_cache(key: str) -> dict[str, Any] | None:
+    path = _gdd_cache_path()
+    try:
+        if not path.is_file():
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+        val = data.get(key) if isinstance(data, dict) else None
+        return dict(val) if isinstance(val, dict) else None
+    except Exception:
+        return None
+
+
+def _save_gdd_cache(key: str, value: dict[str, Any]) -> None:
+    path = _gdd_cache_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        existing: dict[str, Any] = {}
+        if path.is_file():
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                existing = raw
+        existing[key] = value
+        if len(existing) > 100:
+            keep = list(existing.keys())[-100:]
+            existing = {k: existing[k] for k in keep}
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(existing, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception:
+        pass
 
 _VALID_SETTINGS = {
     "eastern_historical",
@@ -292,9 +398,9 @@ def analyze_gdd_with_gemini(
         sections.append(f"[Developer Summary]\n{user_description.strip()}")
 
     remaining = _MAX_COMBINED_LLM_CHARS
-    per_doc_cap = max(2500, remaining // max(1, len(docs)))
+    per_doc_cap = max(2000, remaining // max(1, len(docs)))
     for fname, content in docs:
-        snippet = content.strip()[: min(per_doc_cap, remaining)]
+        snippet = _compress_gdd_for_llm(content, min(per_doc_cap, remaining))
         if snippet:
             sections.append(f"[Document: {fname}]\n{snippet}")
             remaining -= len(snippet)
@@ -304,15 +410,20 @@ def analyze_gdd_with_gemini(
     if not sections:
         return None
 
+    combined_text = "\n\n".join(sections)
+    cache_key = hashlib.sha256(combined_text.encode("utf-8")).hexdigest()[:24]
+    if http_client is None:
+        cached = _load_gdd_cache(cache_key)
+        if cached is not None:
+            return cached
+
     configured = os.environ.get("SOUNDFORGE_GEMINI_MODEL", "").strip()
     candidate_models = (
-        [configured]
-        if configured
-        else ["gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite"]
+        [configured] if configured else ["gemini-2.5-flash-lite", "gemini-2.5-flash"]
     )
     body = {
         "systemInstruction": {"parts": [{"text": _GDD_SYSTEM_PROMPT}]},
-        "contents": [{"role": "user", "parts": [{"text": "\n\n".join(sections)}]}],
+        "contents": [{"role": "user", "parts": [{"text": combined_text}]}],
         "generationConfig": {
             "temperature": 0.25,
             "responseMimeType": "application/json",
@@ -358,7 +469,7 @@ def analyze_gdd_with_gemini(
             return []
         return [str(x).strip() for x in val if str(x).strip()][:limit]
 
-    return {
+    result = {
         "primary_genre": primary or None,
         "sub_genres": _clean_str_list(parsed.get("sub_genres"), limit=3),
         "setting_era": setting if setting in _VALID_SETTINGS else None,
@@ -372,3 +483,6 @@ def analyze_gdd_with_gemini(
         "attack_and_reverb_notes": str(parsed.get("attack_and_reverb_notes") or "").strip(),
         "evidence": _clean_str_list(parsed.get("evidence"), limit=5),
     }
+    if http_client is None:
+        _save_gdd_cache(cache_key, result)
+    return result

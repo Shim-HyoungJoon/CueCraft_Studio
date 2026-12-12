@@ -536,8 +536,9 @@ def recommend_sound_plan(
 
 
 _PROVIDER_LABELS_KO: dict[str, str] = {
-    "stable_audio_open_small": "Stable Audio Open Small (AI SFX)",
-    "ace_step_1_5": "ACE-Step 1.5 (AI BGM)",
+    "stable_audio_open_small": "Stable Audio Open Small (빠른 AI SFX)",
+    "stable_audio_open_1_0": "Stable Audio Open 1.0 (고품질 스튜디오 SFX·환경음)",
+    "ace_step_1_5": "ACE-Step 1.5 XL-SFT (최고품질 AI BGM)",
 }
 
 _BGM_CUES: tuple[str, ...] = (
@@ -722,17 +723,22 @@ def route_prompt_automatically(
         )
     elif modality == "ambience":
         job_kind = "sfx"
-        selected_provider = "stable_audio_open_small"
+        wants_long_amb = duration_sec is not None and float(duration_sec) > 11.0
+        selected_provider = "stable_audio_open_1_0" if wants_long_amb else "stable_audio_open_small"
         reason_ko = (
-            "자연·환경음 요청으로 판단해 Stable Audio Open Small AI 모델을 자동 선택했습니다."
+            "장시간 자연·환경음 요청으로 판단해 Stable Audio Open 1.0 (최대 47초 · 고품질)을 "
+            "자동 선택했습니다."
+            if wants_long_amb
+            else "자연·환경음 요청으로 판단해 Stable Audio Open Small AI 모델을 자동 선택했습니다."
         )
     else:
         job_kind = "sfx"
-        selected_provider = "stable_audio_open_small"
+        wants_long_sfx = duration_sec is not None and float(duration_sec) > 11.0
+        selected_provider = "stable_audio_open_1_0" if wants_long_sfx else "stable_audio_open_small"
         reason_ko = (
-            "효과음 요청으로 판단해 Stable Audio Open Small AI 모델을 자동 선택했습니다."
+            "효과음 요청으로 판단해 Stable Audio AI 모델을 자동 선택했습니다."
             if worker_connected
-            else "효과음 요청으로 판단해 Stable Audio Open Small을 선택했습니다 "
+            else "효과음 요청으로 판단해 Stable Audio AI 모델을 선택했습니다 "
             "(워커 연결 필요)."
         )
 
@@ -756,7 +762,11 @@ def route_prompt_automatically(
     if duration_sec is not None and duration_sec > 0:
         eff_duration = float(duration_sec)
     elif sug_dur is not None:
-        max_d = 11.0 if job_kind == "sfx" else 180.0
+        max_d = (
+            47.0
+            if selected_provider == "stable_audio_open_1_0"
+            else (11.0 if job_kind == "sfx" else 180.0)
+        )
         min_d = 0.5 if job_kind == "sfx" else 24.0
         eff_duration = max(min_d, min(max_d, float(sug_dur)))
     elif modality == "bgm":

@@ -7,6 +7,7 @@ Standardized on 2 commercial-safe open-source AI models:
 
 from __future__ import annotations
 
+import base64
 import uuid
 
 import httpx
@@ -35,8 +36,27 @@ WORKER_MODEL_CATALOG: dict[str, ProviderCapabilities] = {
         requires_hf_token=True,
         is_paid_api=False,
         notes=(
-            "Commercial use allowed under Stability AI Community License "
+            "Fast 8-step commercial-safe SFX model under Stability AI Community License "
             "for organizations under $1M annual revenue. Requires HF_TOKEN."
+        ),
+    ),
+    "stable_audio_open_1_0": ProviderCapabilities(
+        provider_id="local_worker",
+        model_id="stabilityai/stable-audio-open-1.0",
+        modalities=("sfx", "ambience"),
+        max_duration_sec=47.0,
+        supports_batch=True,
+        supports_reference=False,
+        default_output_codec="wav",
+        license_id="stability-community-1m",
+        commercial_cleared=True,
+        terms_url="https://stability.ai/license",
+        revenue_cap_usd=1_000_000,
+        requires_hf_token=True,
+        is_paid_api=False,
+        notes=(
+            "High-fidelity 1.06B 50-step CFG studio SFX/Ambience model (up to 47s) under "
+            "Stability AI Community License (<$1M annual revenue). Requires HF_TOKEN."
         ),
     ),
 }
@@ -249,6 +269,12 @@ class WorkerBgmProvider(BaseAudioProvider):
         lyrics: str = "",
         negative_prompt: str | None = None,
         quality_mode: str = "ultra",
+        task_type: str = "text2music",
+        reference_audio_b64: str | None = None,
+        src_audio_b64: str | None = None,
+        audio_cover_strength: float = 0.72,
+        repainting_start: float | None = None,
+        repainting_end: float | None = None,
     ) -> GeneratedAudioArtifact:
         payload = {
             "model_key": self.model_key,
@@ -260,6 +286,12 @@ class WorkerBgmProvider(BaseAudioProvider):
             "lyrics": lyrics,
             "negative_prompt": negative_prompt,
             "quality_mode": quality_mode,
+            "task_type": task_type,
+            "reference_audio_b64": reference_audio_b64,
+            "src_audio_b64": src_audio_b64,
+            "audio_cover_strength": audio_cover_strength,
+            "repainting_start": repainting_start,
+            "repainting_end": repainting_end,
         }
         url = f"{self.worker_url}/generate/bgm"
 
@@ -302,5 +334,102 @@ class WorkerBgmProvider(BaseAudioProvider):
                 "model_key": self.model_key,
                 "quality_mode": resp.headers.get("X-SoundForge-Quality-Mode", quality_mode),
                 "dit_config": resp.headers.get("X-SoundForge-Dit-Config", ""),
+                "task_type": task_type,
             },
         )
+
+    def generate_bgm_batch(
+        self,
+        *,
+        prompt: str,
+        duration_sec: float,
+        batch_size: int = 2,
+        bpm: int | None = None,
+        instrumental: bool = True,
+        seed_base: int | None = None,
+        lyrics: str = "",
+        negative_prompt: str | None = None,
+        quality_mode: str = "ultra",
+        task_type: str = "text2music",
+        reference_audio_b64: str | None = None,
+        src_audio_b64: str | None = None,
+        audio_cover_strength: float = 0.72,
+        repainting_start: float | None = None,
+        repainting_end: float | None = None,
+        include_clap: bool = False,
+    ) -> list[GeneratedAudioArtifact] | None:
+        """Request true GPU-batched BGM generation (+ optional inline CLAP). Returns None on 404."""
+        payload = {
+            "model_key": self.model_key,
+            "prompt": prompt,
+            "duration_sec": duration_sec,
+            "batch_size": max(1, min(4, int(batch_size))),
+            "bpm": bpm,
+            "instrumental": instrumental,
+            "seed": seed_base,
+            "lyrics": lyrics,
+            "negative_prompt": negative_prompt,
+            "quality_mode": quality_mode,
+            "task_type": task_type,
+            "reference_audio_b64": reference_audio_b64,
+            "src_audio_b64": src_audio_b64,
+            "audio_cover_strength": audio_cover_strength,
+            "repainting_start": repainting_start,
+            "repainting_end": repainting_end,
+            "include_clap": include_clap,
+        }
+        url = f"{self.worker_url}/generate/bgm/batch"
+
+        def _post(client: httpx.Client) -> httpx.Response:
+            return client.post(url, json=payload, timeout=self.timeout_sec)
+
+        try:
+            if self._http_client is not None:
+                resp = _post(self._http_client)
+            else:
+                with httpx.Client() as client:
+                    resp = _post(client)
+        except (httpx.ReadTimeout, httpx.RemoteProtocolError) as exc:
+            raise ProviderTimeoutUnknownError(
+                f"Worker BGM batch request timed out after dispatch to {url}: {exc}"
+            ) from exc
+        except httpx.ConnectError as exc:
+            raise ConnectionError(
+                f"Cannot reach SoundForge worker at {self.worker_url}. "
+                "Start it with 'soundforge worker' or point worker_url to your Modal deployment."
+            ) from exc
+
+        if resp.status_code == 404:
+            return None
+        if resp.status_code >= 500:
+            raise RuntimeError(f"Worker batch error ({resp.status_code}): {resp.text[:400]}")
+        if resp.status_code >= 400:
+            raise ValueError(
+                f"Worker rejected BGM batch request ({resp.status_code}): {resp.text[:400]}"
+            )
+
+        data = resp.json()
+        raw_items = data.get("items") or []
+        artifacts: list[GeneratedAudioArtifact] = []
+        for row in raw_items:
+            audio_bytes = base64.b64decode(str(row["audio_b64"]).encode("ascii"))
+            artifacts.append(
+                GeneratedAudioArtifact(
+                    audio_bytes=audio_bytes,
+                    codec_ext=".wav",
+                    mime_type="audio/wav",
+                    seed=int(row["seed"]) if row.get("seed") is not None else None,
+                    actual_cost_usd=float(
+                        row.get("cost_usd", self.estimated_cost_per_call_usd)
+                    ),
+                    metadata={
+                        "worker_url": self.worker_url,
+                        "model_key": self.model_key,
+                        "quality_mode": row.get("quality_mode", quality_mode),
+                        "dit_config": row.get("dit_config", ""),
+                        "task_type": task_type,
+                        "clap_embedding": row.get("clap_embedding"),
+                    },
+                )
+            )
+        return artifacts

@@ -508,6 +508,34 @@ def deharsh_highband(
     return arr - band_sig * (1.0 - band_gain)[:, None]
 
 
+def mono_below_hz(
+    audio: np.ndarray,
+    sr: int,
+    *,
+    cutoff_hz: float = 90.0,
+    side_attenuation: float = 0.85,
+) -> np.ndarray:
+    """Zero-phase M/S sub-bass mono centering below `cutoff_hz` for tighter low-end translation.
+
+    Attenuates stereo Side energy only below `cutoff_hz` using zero-phase Butterworth filtering
+    so upper-bass, mids, and wide stereo highs remain completely untouched.
+    """
+    arr = np.asarray(audio, dtype=np.float64)
+    if arr.ndim != 2 or arr.shape[1] < 2 or arr.shape[0] <= 64 or sr <= 0:
+        return arr.copy()
+    cut = max(25.0, min(float(cutoff_hz), 0.35 * float(sr)))
+    atten = float(np.clip(side_attenuation, 0.0, 1.0))
+    if atten <= 1e-4:
+        return arr.copy()
+
+    mid = 0.5 * (arr[:, 0] + arr[:, 1])
+    side = 0.5 * (arr[:, 0] - arr[:, 1])
+    sos = signal.butter(2, cut / (0.5 * float(sr)), btype="lowpass", output="sos")
+    side_low = signal.sosfiltfilt(sos, side)
+    side_clean = side - atten * side_low
+    return np.column_stack([mid + side_clean, mid - side_clean])
+
+
 def envelope_duck(
     bed: np.ndarray,
     guide: np.ndarray,

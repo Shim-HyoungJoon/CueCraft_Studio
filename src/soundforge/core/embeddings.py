@@ -20,7 +20,7 @@ ACOUSTIC_DIM = 32
 CLAP_MODEL_KEY = "clap_htsat_512d"
 CLAP_DIM = 512
 
-_BAND_ORDER = ("sub", "low", "low_mid", "mid", "high", "air")
+_BAND_ORDER = ("sub", "low", "low_mid", "mid", "high_mid", "high")
 
 
 @dataclass(frozen=True)

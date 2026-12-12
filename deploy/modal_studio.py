@@ -44,6 +44,7 @@ import modal
 APP_NAME = "cuecraft-studio"
 SECRET_NAME = os.environ.get("CUECRAFT_MODAL_SECRET", "cuecraft-secrets")
 GPU_TYPE = os.environ.get("SOUNDFORGE_MODAL_GPU", "L4")
+GPU_SCALEDOWN_SEC = int(os.environ.get("SOUNDFORGE_GPU_SCALEDOWN", "45"))
 CACHE_MOUNT = "/cache"
 DATA_MOUNT = "/data"
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -135,7 +136,7 @@ gpu_image = (
 @app.cls(
     image=gpu_image,
     gpu=GPU_TYPE,
-    scaledown_window=90,
+    scaledown_window=GPU_SCALEDOWN_SEC,
     timeout=600,
     volumes={CACHE_MOUNT: model_volume},
     secrets=[modal.Secret.from_name(SECRET_NAME)],
@@ -146,6 +147,7 @@ class CueCraftGpuWorker:
     @modal.enter()
     def startup(self) -> None:
         self.sfx_model = None
+        self.sfx_model_key: str | None = None
         self.sfx_config = None
         self.ace_dit = None
         self.ace_dit_cfg: str | None = None
@@ -153,8 +155,13 @@ class CueCraftGpuWorker:
         self.ace_llm = None
         self.clap_model = None
         self.clap_processor = None
-        if "k_diffusion" not in sys.modules:
-            sys.modules["k_diffusion"] = types.ModuleType("k_diffusion")
+        # Keep real k_diffusion.sampling importable for stable-audio-open-1.0 (dpmpp-3m-sde)
+        for img_dep in ("skimage", "cleanfid", "clip", "lpips"):
+            if img_dep not in sys.modules:
+                try:
+                    __import__(img_dep)
+                except ImportError:
+                    sys.modules[img_dep] = types.ModuleType(img_dep)
 
     @staticmethod
     def _filter_kwargs(fn: Any, raw_kwargs: dict[str, Any]) -> dict[str, Any]:
@@ -203,6 +210,8 @@ class CueCraftGpuWorker:
         prompt: str,
         duration_sec: float = 1.5,
         seed: int | None = None,
+        model_key: str = "stable_audio_open_small",
+        negative_prompt: str | None = None,
     ) -> dict[str, Any]:
         import numpy as np
         import soundfile as sf
@@ -223,68 +232,125 @@ class CueCraftGpuWorker:
         if hf_token:
             login(token=hf_token, add_to_git_credential=False)
 
+        use_hq = model_key == "stable_audio_open_1_0"
+        hf_id = (
+            "stabilityai/stable-audio-open-1.0"
+            if use_hq
+            else "stabilityai/stable-audio-open-small"
+        )
+        if self.sfx_model is not None and self.sfx_model_key != model_key:
+            del self.sfx_model
+            self.sfx_model = None
+            self.sfx_model_key = None
+            gc.collect()
+            torch.cuda.empty_cache()
+
         if self.sfx_model is None:
-            model, cfg = get_pretrained_model("stabilityai/stable-audio-open-small")
+            model, cfg = get_pretrained_model(hf_id)
             self.sfx_model = model.to("cuda").eval()
             self.sfx_config = cfg
+            self.sfx_model_key = model_key
             model_volume.commit()
 
         actual_seed = seed if seed is not None else random.randint(1, 2_000_000_000)
-        dur = max(0.5, min(float(duration_sec), 11.0))
+        max_dur = 47.0 if use_hq else 11.0
+        dur = max(0.5, min(float(duration_sec), max_dur))
         sr = int(self.sfx_config["sample_rate"])
         sample_size = int(self.sfx_config["sample_size"])
 
         with torch.inference_mode():
-            sampled = generate_diffusion_cond(
-                self.sfx_model,
-                steps=8,
-                cfg_scale=1.0,
-                conditioning=[{"prompt": prompt, "seconds_total": dur}],
-                sample_size=sample_size,
-                sampler_type="pingpong",
-                seed=actual_seed,
-                device="cuda",
-                return_latents=True,
-            )
-            pre = self.sfx_model.pretransform
-            ratio = int(getattr(pre, "downsampling_ratio", 2048))
-            needed = min(sampled.shape[-1], max(8, int(math.ceil((dur * sr) / ratio)) + 4))
-            sliced = sampled[:, :, :needed].to(next(pre.parameters()).dtype)
-            output = pre.decode(sliced)
+            if use_hq:
+                neg_text = (negative_prompt or "").strip() or (
+                    "low quality, muffled, distorted, clipping, harsh noise, digital artifact"
+                )
+                gen_kw = self._filter_kwargs(
+                    generate_diffusion_cond,
+                    {
+                        "steps": 50,
+                        "cfg_scale": 7.0,
+                        "conditioning": [
+                            {"prompt": prompt, "seconds_start": 0, "seconds_total": dur}
+                        ],
+                        "negative_conditioning": [
+                            {"prompt": neg_text, "seconds_start": 0, "seconds_total": dur}
+                        ],
+                        "sample_size": sample_size,
+                        "sigma_min": 0.3,
+                        "sigma_max": 500.0,
+                        "sampler_type": "dpmpp-3m-sde",
+                        "seed": actual_seed,
+                        "device": "cuda",
+                    },
+                )
+                output = generate_diffusion_cond(self.sfx_model, **gen_kw)
+            else:
+                sampled = generate_diffusion_cond(
+                    self.sfx_model,
+                    steps=8,
+                    cfg_scale=1.0,
+                    conditioning=[{"prompt": prompt, "seconds_total": dur}],
+                    sample_size=sample_size,
+                    sampler_type="pingpong",
+                    seed=actual_seed,
+                    device="cuda",
+                    return_latents=True,
+                )
+                pre = self.sfx_model.pretransform
+                ratio = int(getattr(pre, "downsampling_ratio", 2048))
+                needed = min(sampled.shape[-1], max(8, int(math.ceil((dur * sr) / ratio)) + 4))
+                sliced = sampled[:, :, :needed].to(next(pre.parameters()).dtype)
+                output = pre.decode(sliced)
 
         audio = rearrange(output, "b d n -> (b n) d").to(torch.float32).cpu().numpy()
-        audio = audio[: min(audio.shape[0], int(round(dur * sr))), :]
+        audio = np.nan_to_num(
+            audio[: min(audio.shape[0], int(round(dur * sr))), :],
+            nan=0.0,
+            posinf=0.0,
+            neginf=0.0,
+        )
+        if audio.shape[0] >= 64:
+            dc = np.mean(audio, axis=0, keepdims=True)
+            if float(np.max(np.abs(dc))) > 1e-4:
+                audio = audio - dc
         peak = float(np.max(np.abs(audio))) if audio.size > 0 else 0.0
         ceiling = 10.0 ** (-1.0 / 20.0)
-        if peak > ceiling:
+        if peak > ceiling and peak > 1e-12:
             audio = (audio / peak) * ceiling
-        audio = np.clip(audio, -1.0, 1.0)
+        audio = np.clip(audio, -0.995, 0.995)
 
         buf = io.BytesIO()
-        sf.write(buf, audio, sr, format="WAV", subtype="PCM_16")
+        sf.write(buf, audio, sr, format="WAV", subtype="PCM_24" if use_hq else "PCM_16")
         dur_ms = int(round((audio.shape[0] / sr) * 1000.0))
         torch.cuda.empty_cache()
         return {
             "wav_bytes": buf.getvalue(),
             "seed": actual_seed,
             "duration_ms": dur_ms,
-            "model_id": "stabilityai/stable-audio-open-small",
+            "model_id": hf_id,
             "license_id": "stability-community-1m",
             "cost_usd": "0.0",
         }
 
-    @modal.method()
-    def generate_bgm(
+    def _generate_bgm_impl(
         self,
+        *,
         prompt: str,
         duration_sec: float = 36.0,
+        batch_size: int = 1,
         bpm: int | None = None,
         instrumental: bool = True,
         seed: int | None = None,
         lyrics: str = "",
         negative_prompt: str | None = None,
         quality_mode: str = "ultra",
-    ) -> dict[str, Any]:
+        task_type: str = "text2music",
+        reference_audio_b64: str | None = None,
+        src_audio_b64: str | None = None,
+        audio_cover_strength: float = 0.72,
+        repainting_start: float | None = None,
+        repainting_end: float | None = None,
+        include_clap: bool = False,
+    ) -> list[dict[str, Any]]:
         import numpy as np
         import soundfile as sf
         import torch
@@ -298,6 +364,7 @@ class CueCraftGpuWorker:
         if self.sfx_model is not None:
             del self.sfx_model
             self.sfx_model = None
+            self.sfx_model_key = None
             gc.collect()
             torch.cuda.empty_cache()
 
@@ -306,6 +373,8 @@ class CueCraftGpuWorker:
         ckpt_dir.mkdir(parents=True, exist_ok=True)
 
         eff_qmode = quality_mode if quality_mode in ("ultra", "high", "fast") else "ultra"
+        eff_task = task_type if task_type in ("text2music", "cover", "repaint") else "text2music"
+        eff_batch = max(1, min(4, int(batch_size)))
         dit_chains = {
             "ultra": ("acestep-v15-xl-sft", "acestep-v15-sft", "acestep-v15-turbo"),
             "high": ("acestep-v15-sft", "acestep-v15-turbo"),
@@ -340,6 +409,7 @@ class CueCraftGpuWorker:
                         "project_root": project_root,
                         "config_path": cand,
                         "device": "cuda",
+                        "use_flash_attention": True,
                         "offload_to_cpu": True,
                         "offload_dit_to_cpu": False,
                     },
@@ -369,7 +439,7 @@ class CueCraftGpuWorker:
             if self.ace_dit is None:
                 raise RuntimeError(f"ACE-Step DiT init failed ({eff_qmode}): {last_dit_err}")
 
-        if self.ace_llm is None:
+        if self.ace_llm is None and eff_task == "text2music":
             lm_candidates = [
                 os.environ.get("ACESTEP_LM_MODEL", "").strip() or "acestep-5Hz-lm-1.7B",
                 "acestep-5Hz-lm-1.7B",
@@ -378,36 +448,39 @@ class CueCraftGpuWorker:
             last_lm_msg = ""
             for lm_name in dict.fromkeys(c for c in lm_candidates if c):
                 self._ensure_acestep_submodel(ckpt_dir, lm_name)
-                llm = LLMHandler()
-                lm_kw = self._filter_kwargs(
-                    llm.initialize,
-                    {
-                        "checkpoint_dir": str(ckpt_dir),
-                        "lm_model_path": lm_name,
-                        "backend": "pt",
-                        "device": "cuda",
-                        "offload_to_cpu": True,
-                    },
-                )
-                try:
-                    llm_res = llm.initialize(**lm_kw)
-                except Exception as exc:
-                    last_lm_msg = f"{lm_name}: {exc}"
-                    continue
-                llm_ok = (
-                    bool(llm_res[1])
-                    if isinstance(llm_res, tuple) and len(llm_res) >= 2
-                    else bool(llm_res)
-                )
-                if llm_ok:
-                    self.ace_llm = llm
-                    model_volume.commit()
+                for lm_backend in ("vllm", "pt"):
+                    llm = LLMHandler()
+                    lm_kw = self._filter_kwargs(
+                        llm.initialize,
+                        {
+                            "checkpoint_dir": str(ckpt_dir),
+                            "lm_model_path": lm_name,
+                            "backend": lm_backend,
+                            "device": "cuda",
+                            "offload_to_cpu": True,
+                        },
+                    )
+                    try:
+                        llm_res = llm.initialize(**lm_kw)
+                    except Exception as exc:
+                        last_lm_msg = f"{lm_name}({lm_backend}): {exc}"
+                        continue
+                    llm_ok = (
+                        bool(llm_res[1])
+                        if isinstance(llm_res, tuple) and len(llm_res) >= 2
+                        else bool(llm_res)
+                    )
+                    if llm_ok:
+                        self.ace_llm = llm
+                        model_volume.commit()
+                        break
+                    last_lm_msg = (
+                        str(llm_res[0])
+                        if isinstance(llm_res, tuple) and len(llm_res) >= 1
+                        else str(llm_res)
+                    )
+                if self.ace_llm is not None:
                     break
-                last_lm_msg = (
-                    str(llm_res[0])
-                    if isinstance(llm_res, tuple) and len(llm_res) >= 1
-                    else str(llm_res)
-                )
             if self.ace_llm is None and last_lm_msg:
                 print(f"[ACE-Step] 5Hz LM unavailable, continuing DiT-only: {last_lm_msg}")
 
@@ -421,77 +494,207 @@ class CueCraftGpuWorker:
             "mono, lo-fi hiss, muffled, thin tinny sound, vocals, singing, speech"
         )
         eff_neg = (negative_prompt or "").strip() or default_neg
+        use_thinking = self.ace_llm is not None and eff_task == "text2music"
 
-        actual_seed = seed if seed is not None else random.randint(1, 2_000_000_000)
+        base_seed = seed if seed is not None else random.randint(1, 2_000_000_000)
         dur = max(5.0, min(float(duration_sec), 300.0))
-        raw_params = {
-            "caption": prompt,
-            "lyrics": "[Instrumental]" if instrumental else (lyrics or "[Instrumental]"),
-            "bpm": bpm,
-            "duration": int(round(dur)),
-            "seed": actual_seed,
-            "inference_steps": steps,
-            "guidance_scale": cfg_scale,
-            "shift": 3.0,
-            "infer_method": "ode",
-            "thinking": self.ace_llm is not None,
-            "use_cot_caption": True,
-            "use_cot_metas": bpm is None,
-            "use_cot_language": not instrumental,
-            "lm_cfg_scale": lm_cfg,
-            "lm_negative_prompt": eff_neg,
-            "enable_normalization": True,
-            "normalization_db": -1.5,
-        }
-        params = GenerationParams(**self._filter_kwargs(GenerationParams, raw_params))
-        raw_cfg = {
-            "batch_size": 1,
-            "audio_format": "wav",
-            "use_random_seed": False,
-            "seeds": [actual_seed],
-        }
-        gen_cfg = GenerationConfig(**self._filter_kwargs(GenerationConfig, raw_cfg))
 
+        outputs: list[dict[str, Any]] = []
         with tempfile.TemporaryDirectory(prefix="modal_acestep_") as td:
-            result = generate_music(
-                dit_handler=self.ace_dit,
-                llm_handler=self.ace_llm,
-                params=params,
-                config=gen_cfg,
-                save_dir=td,
-            )
-            if not getattr(result, "success", False) or not getattr(result, "audios", None):
-                raise RuntimeError(f"ACE-Step 1.5 failed: {getattr(result, 'error', 'unknown')}")
-            audio_path = Path(result.audios[0]["path"])
-            samples, sr = sf.read(str(audio_path), dtype="float64", always_2d=True)
-            samples = np.nan_to_num(samples, nan=0.0, posinf=0.0, neginf=0.0)
-            if samples.shape[0] >= 64:
-                dc = np.mean(samples, axis=0, keepdims=True)
-                if float(np.max(np.abs(dc))) > 1e-4:
-                    samples = samples - dc
-            peak = float(np.max(np.abs(samples))) if samples.size > 0 else 0.0
-            ceiling = 10.0 ** (-1.0 / 20.0)
-            if peak > ceiling and peak > 1e-12:
-                samples = samples * (ceiling / peak)
-            samples = np.clip(samples, -0.995, 0.995)
+            td_path = Path(td)
+            ref_path: str | None = None
+            src_path: str | None = None
+            if reference_audio_b64:
+                rp = td_path / "reference.wav"
+                rp.write_bytes(base64.b64decode(reference_audio_b64.encode("ascii")))
+                ref_path = str(rp)
+            if src_audio_b64:
+                sp = td_path / "source.wav"
+                sp.write_bytes(base64.b64decode(src_audio_b64.encode("ascii")))
+                src_path = str(sp)
 
-            buf = io.BytesIO()
-            sf.write(buf, samples, int(sr), format="WAV", subtype="PCM_24")
-            dur_ms = int(round((samples.shape[0] / float(sr)) * 1000.0)) if sr > 0 else 0
-            torch.cuda.empty_cache()
-            return {
-                "wav_bytes": buf.getvalue(),
-                "seed": actual_seed,
-                "duration_ms": dur_ms,
-                "model_id": f"ace-step/ACE-Step-1.5 ({active_dit})",
-                "license_id": "MIT",
-                "dit_config": active_dit,
-                "quality_mode": eff_qmode,
-                "cost_usd": "0.0",
-            }
+            max_chunk = 2 if ("xl" in active_dit.lower() or eff_batch > 2) else eff_batch
+            done = 0
+            while done < eff_batch:
+                chunk_n = min(max_chunk, eff_batch - done)
+                chunk_seeds = [base_seed + done + i for i in range(chunk_n)]
+                raw_params = {
+                    "task_type": eff_task,
+                    "caption": prompt,
+                    "lyrics": "[Instrumental]" if instrumental else (lyrics or "[Instrumental]"),
+                    "bpm": bpm,
+                    "duration": float(dur),
+                    "seed": chunk_seeds[0],
+                    "inference_steps": steps,
+                    "guidance_scale": cfg_scale,
+                    "shift": 3.0,
+                    "infer_method": "ode",
+                    "thinking": use_thinking,
+                    "use_cot_caption": use_thinking,
+                    "use_cot_metas": False,
+                    "use_cot_language": use_thinking and (not instrumental),
+                    "lm_cfg_scale": lm_cfg,
+                    "lm_negative_prompt": eff_neg,
+                    "enable_normalization": True,
+                    "normalization_db": -1.5,
+                    "reference_audio": ref_path,
+                    "src_audio": src_path,
+                    "audio_cover_strength": (
+                        float(np.clip(audio_cover_strength, 0.05, 1.0))
+                        if eff_task == "cover" and src_path is not None
+                        else None
+                    ),
+                    "repainting_start": (
+                        float(repainting_start)
+                        if eff_task == "repaint" and repainting_start is not None
+                        else None
+                    ),
+                    "repainting_end": (
+                        float(repainting_end)
+                        if eff_task == "repaint" and repainting_end is not None
+                        else None
+                    ),
+                }
+                params = GenerationParams(**self._filter_kwargs(GenerationParams, raw_params))
+                raw_cfg = {
+                    "batch_size": chunk_n,
+                    "audio_format": "wav",
+                    "use_random_seed": False,
+                    "seeds": chunk_seeds,
+                }
+                gen_cfg = GenerationConfig(**self._filter_kwargs(GenerationConfig, raw_cfg))
+                chunk_dir = td_path / f"chunk_{done}"
+                chunk_dir.mkdir(parents=True, exist_ok=True)
+                result = generate_music(
+                    dit_handler=self.ace_dit,
+                    llm_handler=self.ace_llm if use_thinking else None,
+                    params=params,
+                    config=gen_cfg,
+                    save_dir=str(chunk_dir),
+                )
+                if not getattr(result, "success", False) or not getattr(result, "audios", None):
+                    raise RuntimeError(
+                        f"ACE-Step 1.5 failed: {getattr(result, 'error', 'unknown')}"
+                    )
+                for idx_in_chunk, audio_item in enumerate(result.audios[:chunk_n]):
+                    audio_path = Path(audio_item["path"])
+                    samples, sr = sf.read(str(audio_path), dtype="float64", always_2d=True)
+                    samples = np.nan_to_num(samples, nan=0.0, posinf=0.0, neginf=0.0)
+                    if samples.shape[0] >= 64:
+                        dc = np.mean(samples, axis=0, keepdims=True)
+                        if float(np.max(np.abs(dc))) > 1e-4:
+                            samples = samples - dc
+                    peak = float(np.max(np.abs(samples))) if samples.size > 0 else 0.0
+                    ceiling = 10.0 ** (-1.0 / 20.0)
+                    if peak > ceiling and peak > 1e-12:
+                        samples = samples * (ceiling / peak)
+                    samples = np.clip(samples, -0.995, 0.995)
+
+                    buf = io.BytesIO()
+                    sf.write(buf, samples, int(sr), format="WAV", subtype="PCM_24")
+                    wav_bytes = buf.getvalue()
+                    dur_ms = int(round((samples.shape[0] / float(sr)) * 1000.0)) if sr > 0 else 0
+                    clap_obj: dict[str, Any] | None = None
+                    if include_clap:
+                        try:
+                            clap_obj = self._embed_audio_impl(wav_bytes, prompt=prompt)
+                        except Exception:
+                            clap_obj = None
+                    outputs.append(
+                        {
+                            "wav_bytes": wav_bytes,
+                            "seed": chunk_seeds[min(idx_in_chunk, len(chunk_seeds) - 1)],
+                            "duration_ms": dur_ms,
+                            "model_id": f"ace-step/ACE-Step-1.5 ({active_dit})",
+                            "license_id": "MIT",
+                            "dit_config": active_dit,
+                            "quality_mode": eff_qmode,
+                            "cost_usd": "0.0",
+                            "clap_embedding": clap_obj,
+                        }
+                    )
+                done += chunk_n
+
+        torch.cuda.empty_cache()
+        return outputs
 
     @modal.method()
-    def embed_audio(self, wav_bytes: bytes, prompt: str | None = None) -> dict[str, Any]:
+    def generate_bgm(
+        self,
+        prompt: str,
+        duration_sec: float = 36.0,
+        bpm: int | None = None,
+        instrumental: bool = True,
+        seed: int | None = None,
+        lyrics: str = "",
+        negative_prompt: str | None = None,
+        quality_mode: str = "ultra",
+        task_type: str = "text2music",
+        reference_audio_b64: str | None = None,
+        src_audio_b64: str | None = None,
+        audio_cover_strength: float = 0.72,
+        repainting_start: float | None = None,
+        repainting_end: float | None = None,
+    ) -> dict[str, Any]:
+        return self._generate_bgm_impl(
+            prompt=prompt,
+            duration_sec=duration_sec,
+            batch_size=1,
+            bpm=bpm,
+            instrumental=instrumental,
+            seed=seed,
+            lyrics=lyrics,
+            negative_prompt=negative_prompt,
+            quality_mode=quality_mode,
+            task_type=task_type,
+            reference_audio_b64=reference_audio_b64,
+            src_audio_b64=src_audio_b64,
+            audio_cover_strength=audio_cover_strength,
+            repainting_start=repainting_start,
+            repainting_end=repainting_end,
+            include_clap=False,
+        )[0]
+
+    @modal.method()
+    def generate_bgm_batch(
+        self,
+        prompt: str,
+        duration_sec: float = 36.0,
+        batch_size: int = 2,
+        bpm: int | None = None,
+        instrumental: bool = True,
+        seed: int | None = None,
+        lyrics: str = "",
+        negative_prompt: str | None = None,
+        quality_mode: str = "ultra",
+        task_type: str = "text2music",
+        reference_audio_b64: str | None = None,
+        src_audio_b64: str | None = None,
+        audio_cover_strength: float = 0.72,
+        repainting_start: float | None = None,
+        repainting_end: float | None = None,
+        include_clap: bool = False,
+    ) -> list[dict[str, Any]]:
+        return self._generate_bgm_impl(
+            prompt=prompt,
+            duration_sec=duration_sec,
+            batch_size=batch_size,
+            bpm=bpm,
+            instrumental=instrumental,
+            seed=seed,
+            lyrics=lyrics,
+            negative_prompt=negative_prompt,
+            quality_mode=quality_mode,
+            task_type=task_type,
+            reference_audio_b64=reference_audio_b64,
+            src_audio_b64=src_audio_b64,
+            audio_cover_strength=audio_cover_strength,
+            repainting_start=repainting_start,
+            repainting_end=repainting_end,
+            include_clap=include_clap,
+        )
+
+    def _embed_audio_impl(self, wav_bytes: bytes, prompt: str | None = None) -> dict[str, Any]:
         import numpy as np
         import soundfile as sf
         import torch
@@ -542,6 +745,10 @@ class CueCraftGpuWorker:
             "text_alignment": text_align,
         }
 
+    @modal.method()
+    def embed_audio(self, wav_bytes: bytes, prompt: str | None = None) -> dict[str, Any]:
+        return self._embed_audio_impl(wav_bytes, prompt=prompt)
+
 
 def _build_modal_gpu_client(gpu_worker: Any) -> Any:
     """In-process httpx.Client that dispatches worker HTTP calls directly to Modal GPU `.remote()`.
@@ -560,10 +767,15 @@ def _build_modal_gpu_client(gpu_worker: Any) -> Any:
                     json={
                         "status": "ok",
                         "gpu": f"NVIDIA {GPU_TYPE} (Modal On-Demand)",
-                        "capabilities": ["generate_sfx", "generate_bgm", "embed_audio"],
-                        "sfx_models": ["stable_audio_open_small"],
+                        "capabilities": [
+                            "generate_sfx",
+                            "generate_bgm",
+                            "generate_bgm_batch",
+                            "embed_audio",
+                        ],
+                        "sfx_models": ["stable_audio_open_small", "stable_audio_open_1_0"],
                         "bgm_models": ["ace_step_1_5"],
-                        "ready_sfx_models": ["stable_audio_open_small"],
+                        "ready_sfx_models": ["stable_audio_open_small", "stable_audio_open_1_0"],
                         "ready_bgm_models": ["ace_step_1_5"],
                         "embedding_models": ["clap_htsat_512d"],
                     },
@@ -579,6 +791,14 @@ def _build_modal_gpu_client(gpu_worker: Any) -> Any:
                             "model_id": "stabilityai/stable-audio-open-small",
                             "modalities": ["sfx", "ambience"],
                             "max_duration_sec": 11.0,
+                            "license_id": "stability-community-1m",
+                            "commercial_cleared": True,
+                        },
+                        "stable_audio_open_1_0": {
+                            "provider_id": "remote_worker",
+                            "model_id": "stabilityai/stable-audio-open-1.0",
+                            "modalities": ["sfx", "ambience"],
+                            "max_duration_sec": 47.0,
                             "license_id": "stability-community-1m",
                             "commercial_cleared": True,
                         },
@@ -607,6 +827,8 @@ def _build_modal_gpu_client(gpu_worker: Any) -> Any:
                         prompt=str(payload.get("prompt") or ""),
                         duration_sec=float(payload.get("duration_sec") or 1.5),
                         seed=payload.get("seed"),
+                        model_key=str(payload.get("model_key") or "stable_audio_open_small"),
+                        negative_prompt=payload.get("negative_prompt"),
                     )
                     return httpx.Response(
                         200,
@@ -632,6 +854,12 @@ def _build_modal_gpu_client(gpu_worker: Any) -> Any:
                         lyrics=str(payload.get("lyrics") or ""),
                         negative_prompt=payload.get("negative_prompt"),
                         quality_mode=str(payload.get("quality_mode") or "ultra"),
+                        task_type=str(payload.get("task_type") or "text2music"),
+                        reference_audio_b64=payload.get("reference_audio_b64"),
+                        src_audio_b64=payload.get("src_audio_b64"),
+                        audio_cover_strength=float(payload.get("audio_cover_strength") or 0.72),
+                        repainting_start=payload.get("repainting_start"),
+                        repainting_end=payload.get("repainting_end"),
                     )
                     return httpx.Response(
                         200,
@@ -648,6 +876,41 @@ def _build_modal_gpu_client(gpu_worker: Any) -> Any:
                         },
                         request=request,
                     )
+
+                if request.method == "POST" and path == "/generate/bgm/batch":
+                    outs = gpu_worker.generate_bgm_batch.remote(
+                        prompt=str(payload.get("prompt") or ""),
+                        duration_sec=float(payload.get("duration_sec") or 36.0),
+                        batch_size=int(payload.get("batch_size") or 2),
+                        bpm=payload.get("bpm"),
+                        instrumental=bool(payload.get("instrumental", True)),
+                        seed=payload.get("seed"),
+                        lyrics=str(payload.get("lyrics") or ""),
+                        negative_prompt=payload.get("negative_prompt"),
+                        quality_mode=str(payload.get("quality_mode") or "ultra"),
+                        task_type=str(payload.get("task_type") or "text2music"),
+                        reference_audio_b64=payload.get("reference_audio_b64"),
+                        src_audio_b64=payload.get("src_audio_b64"),
+                        audio_cover_strength=float(payload.get("audio_cover_strength") or 0.72),
+                        repainting_start=payload.get("repainting_start"),
+                        repainting_end=payload.get("repainting_end"),
+                        include_clap=bool(payload.get("include_clap", False)),
+                    )
+                    items = [
+                        {
+                            "audio_b64": base64.b64encode(o["wav_bytes"]).decode("ascii"),
+                            "seed": o["seed"],
+                            "duration_ms": o["duration_ms"],
+                            "model_id": str(o["model_id"]),
+                            "license_id": str(o["license_id"]),
+                            "dit_config": str(o.get("dit_config", "")),
+                            "quality_mode": str(o.get("quality_mode", "ultra")),
+                            "cost_usd": float(o.get("cost_usd", "0.0")),
+                            "clap_embedding": o.get("clap_embedding"),
+                        }
+                        for o in outs
+                    ]
+                    return httpx.Response(200, json={"items": items}, request=request)
 
                 if request.method == "POST" and path == "/embed/audio":
                     wav_bytes = base64.b64decode(str(payload["audio_b64"]).encode("ascii"))
@@ -693,10 +956,25 @@ def web():
     from soundforge.web.server import create_web_app
 
     commit_lock = threading.Lock()
+    commit_timer_lock = threading.Lock()
+    pending_timer: list[threading.Timer | None] = [None]
+
+    def _commit_now() -> None:
+        with commit_lock:
+            try:
+                data_volume.commit()
+            except Exception:
+                pass
 
     def _safe_commit() -> None:
-        with commit_lock:
-            data_volume.commit()
+        """Debounced background Modal Volume commit (1.5s coalesce) to keep UI responsive."""
+        with commit_timer_lock:
+            if pending_timer[0] is not None:
+                pending_timer[0].cancel()
+            t = threading.Timer(1.5, _commit_now)
+            t.daemon = True
+            pending_timer[0] = t
+            t.start()
 
     def _configure_modal_worker(target_root: Path) -> None:
         svc = SoundForgeService.open(target_root)
@@ -715,7 +993,7 @@ def web():
         )
 
     _configure_modal_worker(project_root)
-    _safe_commit()
+    _commit_now()
 
     def _init_user_workspace(user_root: Path, _username: str) -> None:
         _configure_modal_worker(user_root)

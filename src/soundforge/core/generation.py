@@ -2,18 +2,25 @@
 
 from __future__ import annotations
 
+import base64
 import inspect
 import re
 import tempfile
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
 import httpx
+import numpy as np
 
 from soundforge.core.embeddings import (
+    CLAP_MODEL_KEY,
+    EmbeddingResult,
+    extract_acoustic_32d_from_file,
     extract_dual_embeddings,
+    l2_normalize,
     vector_to_blob,
     worker_supports_clap_embedding,
 )
@@ -109,6 +116,51 @@ _BGM_DEFAULT_NEGATIVE_BASE: tuple[str, ...] = (
 _BGM_VOCAL_NEGATIVE_CUES: tuple[str, ...] = ("vocals", "singing", "speech")
 
 
+def _emit_progress(
+    progress_callback: Callable[[str, int, int], None] | None,
+    stage_ko: str,
+    done: int,
+    total: int,
+) -> None:
+    if progress_callback is None:
+        return
+    try:
+        progress_callback(stage_ko, done, total)
+    except Exception:
+        pass
+
+
+def _decode_inline_clap_embedding(clap_data: Any) -> EmbeddingResult | None:
+    if not isinstance(clap_data, dict):
+        return None
+    raw_vec = clap_data.get("audio_embedding")
+    if not raw_vec:
+        return None
+    try:
+        vec = np.asarray(raw_vec, dtype=np.float32)
+        if vec.ndim != 1 or vec.size == 0:
+            return None
+        ta = clap_data.get("text_alignment")
+        return EmbeddingResult(
+            model_key=str(clap_data.get("model_key") or CLAP_MODEL_KEY),
+            dim=int(vec.size),
+            vector=l2_normalize(vec),
+            text_alignment=float(ta) if ta is not None else None,
+        )
+    except Exception:
+        return None
+
+
+def _load_version_audio_b64(service: Any, version_id: str | None) -> str | None:
+    if not version_id:
+        return None
+    ver = service.store.get_version(version_id)
+    audio_abs = (service.paths.agent_dir / ver.rel_path).resolve()
+    if not audio_abs.is_file():
+        return None
+    return base64.b64encode(audio_abs.read_bytes()).decode("ascii")
+
+
 def _call_provider_generate_bgm(
     provider: BaseAudioProvider,
     *,
@@ -119,6 +171,12 @@ def _call_provider_generate_bgm(
     seed: int | None,
     negative_prompt: str | None,
     quality_mode: BgmQualityMode,
+    task_type: str = "text2music",
+    reference_audio_b64: str | None = None,
+    src_audio_b64: str | None = None,
+    audio_cover_strength: float = 0.72,
+    repainting_start: float | None = None,
+    repainting_end: float | None = None,
 ) -> Any:
     """Invoke provider.generate_bgm while remaining compatible with legacy mock signatures."""
     kwargs: dict[str, Any] = {
@@ -128,17 +186,25 @@ def _call_provider_generate_bgm(
         "instrumental": instrumental,
         "seed": seed,
     }
+    optional_kwargs: dict[str, Any] = {
+        "negative_prompt": negative_prompt,
+        "quality_mode": quality_mode,
+        "task_type": task_type,
+        "reference_audio_b64": reference_audio_b64,
+        "src_audio_b64": src_audio_b64,
+        "audio_cover_strength": audio_cover_strength,
+        "repainting_start": repainting_start,
+        "repainting_end": repainting_end,
+    }
     try:
         sig = inspect.signature(provider.generate_bgm)
         params = sig.parameters
         accepts_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
-        if accepts_var_kw or "negative_prompt" in params:
-            kwargs["negative_prompt"] = negative_prompt
-        if accepts_var_kw or "quality_mode" in params:
-            kwargs["quality_mode"] = quality_mode
+        for key, val in optional_kwargs.items():
+            if accepts_var_kw or key in params:
+                kwargs[key] = val
     except (TypeError, ValueError):
-        kwargs["negative_prompt"] = negative_prompt
-        kwargs["quality_mode"] = quality_mode
+        kwargs.update(optional_kwargs)
     return provider.generate_bgm(**kwargs)
 
 
@@ -444,6 +510,7 @@ def execute_sfx_job(
     seed_base: int | None = None,
     provider_instance: BaseAudioProvider | None = None,
     http_client: httpx.Client | None = None,
+    progress_callback: Callable[[str, int, int], None] | None = None,
 ) -> JobRecord:
     """Atomically reserve budget and execute an approved SFX quote.
 
@@ -595,6 +662,12 @@ def execute_sfx_job(
         tmp_root = Path(tmp_dir)
         if oversample_factor <= 1:
             for idx in range(1, count + 1):
+                _emit_progress(
+                    progress_callback,
+                    f"SFX 생성 중 ({idx}/{count})...",
+                    idx - 1,
+                    count,
+                )
                 asset_slug = f"{set_slug}_{idx:02d}"
                 cand_seed = (seed_base + idx - 1) if seed_base is not None else None
                 try:
@@ -607,6 +680,12 @@ def execute_sfx_job(
                     known_cost += float(artifact.actual_cost_usd)
                     raw_tmp = tmp_root / f"{asset_slug}{artifact.codec_ext}"
                     raw_tmp.write_bytes(artifact.audio_bytes)
+                    _emit_progress(
+                        progress_callback,
+                        f"게임 규격 변환 및 QA 검사 중 ({idx}/{count})...",
+                        idx,
+                        count,
+                    )
                     candidates.append(
                         _ingest_selected_artifact(
                             slot_idx=idx,
@@ -642,6 +721,12 @@ def execute_sfx_job(
             pool: list[RankableCandidate] = []
             errors_or_unknown: list[CandidateGenerationResult] = []
             for call_idx in range(1, total_calls + 1):
+                _emit_progress(
+                    progress_callback,
+                    f"Best-of-N SFX 후보 생성 중 ({call_idx}/{total_calls})...",
+                    call_idx - 1,
+                    total_calls + 1,
+                )
                 cand_seed = (seed_base + call_idx - 1) if seed_base is not None else None
                 try:
                     artifact = provider.generate_sfx(
@@ -701,6 +786,12 @@ def execute_sfx_job(
                         )
                     )
 
+            _emit_progress(
+                progress_callback,
+                f"QA·취향 리랭킹으로 상위 {count}종 선별 중...",
+                total_calls,
+                total_calls + 1,
+            )
             selected_pool, breakdowns = rank_candidates_with_mmr(
                 pool,
                 top_k=count,
@@ -774,12 +865,32 @@ def estimate_bgm_job(
     quality_mode: BgmQualityMode = "ultra",
     oversample_factor: int = 1,
     allow_paid_oversample: bool = False,
+    task_type: Literal["text2music", "cover", "repaint"] = "text2music",
+    reference_version_id: str | None = None,
+    use_pinned_anchor: bool = False,
+    source_version_id: str | None = None,
+    audio_cover_strength: float = 0.72,
+    repainting_start_sec: float | None = None,
+    repainting_end_sec: float | None = None,
     provider_instance: BaseAudioProvider | None = None,
     http_client: httpx.Client | None = None,
 ) -> dict[str, Any]:
     """Dry-run BGM/Ambience quote with commercial guardrails, quality mode & Best-of-N support."""
     if quality_mode not in ("ultra", "high", "fast"):
         raise ValueError("quality_mode must be one of 'ultra', 'high', or 'fast'.")
+    if task_type not in ("text2music", "cover", "repaint"):
+        raise ValueError("task_type must be one of 'text2music', 'cover', or 'repaint'.")
+    if task_type in ("cover", "repaint") and not source_version_id:
+        raise ValueError(f"task_type='{task_type}' requires source_version_id.")
+    if task_type == "repaint":
+        if (
+            repainting_start_sec is None
+            or repainting_end_sec is None
+            or repainting_end_sec <= repainting_start_sec
+        ):
+            raise ValueError(
+                "task_type='repaint' requires repainting_start_sec < repainting_end_sec."
+            )
     if oversample_factor < 1 or oversample_factor > 3:
         raise ValueError("oversample_factor must be between 1 and 3.")
     total_calls = count * oversample_factor
@@ -788,6 +899,17 @@ def estimate_bgm_job(
             f"BGM count ({count}) * oversample_factor ({oversample_factor}) = {total_calls} "
             "exceeds maximum batch limit of 6 calls."
         )
+
+    eff_ref_version_id = reference_version_id
+    if (
+        eff_ref_version_id is None
+        and use_pinned_anchor
+        and task_type == "text2music"
+        and hasattr(service, "list_reference_anchors")
+    ):
+        bgm_anchors = service.list_reference_anchors(modality="bgm")
+        if bgm_anchors:
+            eff_ref_version_id = bgm_anchors[0].version_id
 
     bible = service.get_audio_bible()
     config = service.get_config()
@@ -840,8 +962,22 @@ def estimate_bgm_job(
     warnings = list(quote.warnings)
     if oversample_factor > 1:
         warnings.append(
-            f"Best-of-N BGM 리랭킹 활성: 내부적으로 {total_calls}곡 생성 후 "
+            f"Best-of-N BGM 리랭킹 활성: GPU 배치로 {total_calls}곡 생성 후 "
             f"QA·CLAP 프롬프트 일치도·취향·MMR 다양성 상위 {count}곡만 선별합니다."
+        )
+    if eff_ref_version_id:
+        warnings.append(
+            f"스타일 레퍼런스 앵커({eff_ref_version_id})의 음색·분위기를 생성에 반영합니다."
+        )
+    if task_type == "cover" and source_version_id:
+        warnings.append(
+            f"기존 버전({source_version_id})의 멜로디·구조를 유지하며 {quality_mode.upper()} "
+            f"스튜디오 품질로 리마스터합니다 (강도 {audio_cover_strength:.2f})."
+        )
+    elif task_type == "repaint" and source_version_id:
+        warnings.append(
+            f"기존 버전({source_version_id})의 {repainting_start_sec:.1f}s~"
+            f"{repainting_end_sec:.1f}s 구간만 자연스럽게 재작곡(Repaint)합니다."
         )
 
     payload = {
@@ -861,6 +997,12 @@ def estimate_bgm_job(
         "instrumental": instrumental,
         "loop_crossfade_ms": loop_crossfade_ms,
         "quality_mode": quality_mode,
+        "task_type": task_type,
+        "reference_version_id": eff_ref_version_id,
+        "source_version_id": source_version_id,
+        "audio_cover_strength": float(audio_cover_strength),
+        "repainting_start_sec": repainting_start_sec,
+        "repainting_end_sec": repainting_end_sec,
         "preset_id": effective_preset.preset_id,
         "provider_override": provider_override,
         "export_subdir": export_subdir or effective_preset.default_subdir,
@@ -894,6 +1036,9 @@ def estimate_bgm_job(
         "duration_sec": duration_sec,
         "loop_crossfade_ms": loop_crossfade_ms,
         "quality_mode": quality_mode,
+        "task_type": task_type,
+        "reference_version_id": eff_ref_version_id,
+        "source_version_id": source_version_id,
         "preset_id": effective_preset.preset_id,
         "warnings": warnings,
         "budget": budget.model_dump(mode="json"),
@@ -912,6 +1057,7 @@ def execute_bgm_job(
     seed_base: int | None = None,
     provider_instance: BaseAudioProvider | None = None,
     http_client: httpx.Client | None = None,
+    progress_callback: Callable[[str, int, int], None] | None = None,
 ) -> JobRecord:
     """Execute an approved BGM quote, preserve raw WAV, and create studio-mastered derived asset."""
     config = service.get_config()
@@ -954,6 +1100,27 @@ def execute_bgm_job(
     quality_mode: BgmQualityMode = (
         raw_qmode if raw_qmode in ("ultra", "high", "fast") else "ultra"  # type: ignore[assignment]
     )
+    task_type = str(payload.get("task_type") or "text2music")
+    reference_version_id = payload.get("reference_version_id")
+    source_version_id = payload.get("source_version_id")
+    audio_cover_strength = float(payload.get("audio_cover_strength") or 0.72)
+    repainting_start_sec = payload.get("repainting_start_sec")
+    repainting_end_sec = payload.get("repainting_end_sec")
+
+    reference_audio_b64 = _load_version_audio_b64(service, reference_version_id)
+    src_audio_b64 = _load_version_audio_b64(service, source_version_id)
+    if task_type in ("cover", "repaint") and not src_audio_b64:
+        service.store.finalize_job(
+            job.id,
+            status="failed",
+            actual_usd=0.0,
+            reserved_usd=0.0,
+            result={"error": f"Source audio not found for version '{source_version_id}'."},
+        )
+        raise FileNotFoundError(
+            f"Source audio file not found for version '{source_version_id}'."
+        )
+
     compiled_prompt = str(payload["compiled_prompt"])
     negative_prompt = payload.get("negative_prompt")
     sound_category = str(payload.get("sound_category") or "bgm_adventure")
@@ -1027,8 +1194,9 @@ def execute_bgm_job(
             )
 
         # Build zero-clipping studio-mastered derived child:
-        # 28Hz sub-sonic HPF -> zero-phase high-band de-harsher -> gentle bus glue comp
-        # -> optional seamless loop -> 2-pass EBU R128 loudnorm -> 4x True-Peak limiter (-1 dBTP)
+        # 28Hz sub-sonic HPF -> 90Hz sub-bass M/S mono centering -> zero-phase high-band
+        # de-harsher -> gentle bus glue comp -> optional seamless loop -> 2-pass EBU R128
+        # loudnorm -> 4x True-Peak limiter (-1 dBTP)
         derived_ver_id: str | None = None
         final_qa = raw_qa
         if raw_qa.verdict != "blocked":
@@ -1038,6 +1206,7 @@ def execute_bgm_job(
                     fade_in_ms=15.0 if eff_loop_ms is None else None,
                     fade_out_ms=40.0 if eff_loop_ms is None else None,
                     highpass_hz=28.0,
+                    mono_below_hz=90.0,
                     deharsh_amount=0.22,
                     comp_threshold_db=-18.0,
                     comp_ratio=1.8,
@@ -1067,26 +1236,82 @@ def execute_bgm_job(
             cost_usd=round(float(actual_cost), 6),
         )
 
+    def _try_batch_generate(
+        total_needed: int, *, include_clap: bool
+    ) -> list[Any] | None:
+        """Attempt true GPU-batched BGM generation when provider supports `/generate/bgm/batch`."""
+        batch_fn = getattr(provider, "generate_bgm_batch", None)
+        if batch_fn is None or total_needed <= 1:
+            return None
+        collected: list[Any] = []
+        offset = 0
+        while offset < total_needed:
+            chunk = min(4, total_needed - offset)
+            _emit_progress(
+                progress_callback,
+                f"GPU 배치 BGM 생성 중 ({offset + 1}~{offset + chunk}/{total_needed})...",
+                offset,
+                total_needed + 1,
+            )
+            chunk_seed = (seed_base + offset) if seed_base is not None else None
+            res = batch_fn(
+                prompt=compiled_prompt,
+                duration_sec=duration_sec,
+                batch_size=chunk,
+                bpm=bpm,
+                instrumental=instrumental,
+                seed_base=chunk_seed,
+                negative_prompt=negative_prompt,
+                quality_mode=quality_mode,
+                task_type=task_type,
+                reference_audio_b64=reference_audio_b64,
+                src_audio_b64=src_audio_b64,
+                audio_cover_strength=audio_cover_strength,
+                repainting_start=repainting_start_sec,
+                repainting_end=repainting_end_sec,
+                include_clap=include_clap,
+            )
+            if res is None:
+                return None if offset == 0 else collected
+            collected.extend(res)
+            offset += chunk
+        return collected
+
     with tempfile.TemporaryDirectory(prefix="soundforge_bgm_") as tmp_dir:
         tmp_root = Path(tmp_dir)
         if oversample_factor <= 1:
-            for idx in range(1, count + 1):
-                asset_slug = f"{set_slug}_{idx:02d}"
-                cand_seed = (seed_base + idx - 1) if seed_base is not None else None
+            batched_artifacts: list[Any] | None = None
+            if count > 1:
                 try:
-                    artifact = _call_provider_generate_bgm(
-                        provider,
-                        prompt=compiled_prompt,
-                        duration_sec=duration_sec,
-                        bpm=bpm,
-                        instrumental=instrumental,
-                        seed=cand_seed,
-                        negative_prompt=negative_prompt,
-                        quality_mode=quality_mode,
-                    )
+                    batched_artifacts = _try_batch_generate(count, include_clap=False)
+                except ProviderTimeoutUnknownError as exc:
+                    any_unknown = True
+                    unknown_reserved += per_candidate_est * count
+                    for idx in range(1, count + 1):
+                        candidates.append(
+                            CandidateGenerationResult(
+                                index=idx,
+                                asset_slug=f"{set_slug}_{idx:02d}",
+                                status="unknown_billing",
+                                cost_usd=None,
+                                error=str(exc),
+                            )
+                        )
+                    batched_artifacts = []
+                except Exception:
+                    batched_artifacts = None
+
+            if batched_artifacts is not None:
+                for idx, artifact in enumerate(batched_artifacts, start=1):
                     known_cost += float(artifact.actual_cost_usd)
-                    raw_tmp = tmp_root / f"{asset_slug}{artifact.codec_ext}"
+                    raw_tmp = tmp_root / f"{set_slug}_{idx:02d}{artifact.codec_ext}"
                     raw_tmp.write_bytes(artifact.audio_bytes)
+                    _emit_progress(
+                        progress_callback,
+                        f"스튜디오 마스터링 및 QA 검사 중 ({idx}/{len(batched_artifacts)})...",
+                        idx,
+                        len(batched_artifacts),
+                    )
                     candidates.append(
                         _ingest_and_master_bgm(
                             slot_idx=idx,
@@ -1095,96 +1320,230 @@ def execute_bgm_job(
                         )
                     )
                     any_succeeded = True
-                except ProviderTimeoutUnknownError as exc:
-                    any_unknown = True
-                    unknown_reserved += per_candidate_est
-                    candidates.append(
-                        CandidateGenerationResult(
-                            index=idx,
-                            asset_slug=asset_slug,
-                            status="unknown_billing",
-                            cost_usd=None,
-                            error=str(exc),
-                        )
+            else:
+                for idx in range(1, count + 1):
+                    _emit_progress(
+                        progress_callback,
+                        f"BGM 생성 중 ({idx}/{count})...",
+                        idx - 1,
+                        count + 1,
                     )
-                except Exception as exc:
-                    candidates.append(
-                        CandidateGenerationResult(
-                            index=idx,
-                            asset_slug=asset_slug,
-                            status="failed",
-                            cost_usd=0.0,
-                            error=str(exc),
+                    asset_slug = f"{set_slug}_{idx:02d}"
+                    cand_seed = (seed_base + idx - 1) if seed_base is not None else None
+                    try:
+                        artifact = _call_provider_generate_bgm(
+                            provider,
+                            prompt=compiled_prompt,
+                            duration_sec=duration_sec,
+                            bpm=bpm,
+                            instrumental=instrumental,
+                            seed=cand_seed,
+                            negative_prompt=negative_prompt,
+                            quality_mode=quality_mode,
+                            task_type=task_type,
+                            reference_audio_b64=reference_audio_b64,
+                            src_audio_b64=src_audio_b64,
+                            audio_cover_strength=audio_cover_strength,
+                            repainting_start=repainting_start_sec,
+                            repainting_end=repainting_end_sec,
                         )
-                    )
+                        known_cost += float(artifact.actual_cost_usd)
+                        raw_tmp = tmp_root / f"{asset_slug}{artifact.codec_ext}"
+                        raw_tmp.write_bytes(artifact.audio_bytes)
+                        _emit_progress(
+                            progress_callback,
+                            f"스튜디오 마스터링 및 QA 검사 중 ({idx}/{count})...",
+                            idx,
+                            count + 1,
+                        )
+                        candidates.append(
+                            _ingest_and_master_bgm(
+                                slot_idx=idx,
+                                raw_tmp=raw_tmp,
+                                actual_cost=artifact.actual_cost_usd,
+                            )
+                        )
+                        any_succeeded = True
+                    except ProviderTimeoutUnknownError as exc:
+                        any_unknown = True
+                        unknown_reserved += per_candidate_est
+                        candidates.append(
+                            CandidateGenerationResult(
+                                index=idx,
+                                asset_slug=asset_slug,
+                                status="unknown_billing",
+                                cost_usd=None,
+                                error=str(exc),
+                            )
+                        )
+                    except Exception as exc:
+                        candidates.append(
+                            CandidateGenerationResult(
+                                index=idx,
+                                asset_slug=asset_slug,
+                                status="failed",
+                                cost_usd=0.0,
+                                error=str(exc),
+                            )
+                        )
         else:
-            # Best-of-N oversampling -> QA + Dual Embeddings (32D + 512D CLAP) -> MMR top-K
+            # Best-of-N oversampling -> GPU batch + inline CLAP -> Dual Embeddings -> MMR top-K
             pool: list[RankableCandidate] = []
             errors_or_unknown: list[CandidateGenerationResult] = []
-            for call_idx in range(1, total_calls + 1):
-                cand_seed = (seed_base + call_idx - 1) if seed_base is not None else None
-                try:
-                    artifact = _call_provider_generate_bgm(
-                        provider,
-                        prompt=compiled_prompt,
-                        duration_sec=duration_sec,
-                        bpm=bpm,
-                        instrumental=instrumental,
-                        seed=cand_seed,
-                        negative_prompt=negative_prompt,
-                        quality_mode=quality_mode,
+            batched_pool: list[Any] | None = None
+            try:
+                batched_pool = _try_batch_generate(total_calls, include_clap=try_worker_clap)
+            except ProviderTimeoutUnknownError as exc:
+                any_unknown = True
+                unknown_reserved += per_candidate_est * total_calls
+                errors_or_unknown.append(
+                    CandidateGenerationResult(
+                        index=1,
+                        asset_slug=f"{set_slug}_pool_01",
+                        status="unknown_billing",
+                        cost_usd=None,
+                        error=str(exc),
                     )
-                    known_cost += float(artifact.actual_cost_usd)
-                    raw_tmp = tmp_root / f"bgm_pool_{call_idx:02d}{artifact.codec_ext}"
-                    raw_tmp.write_bytes(artifact.audio_bytes)
-                    _, pre_qa = inspect_audio_file(
-                        raw_tmp,
-                        version_id=f"bgm_pool@{call_idx}",
-                        role=preset.role,
-                        preset=preset,
-                    )
-                    embs = extract_dual_embeddings(
-                        raw_tmp,
-                        prompt=compiled_prompt,
-                        worker_url=config.worker.worker_url,
-                        try_worker_clap=try_worker_clap,
-                        http_client=http_client,
-                    )
-                    pool.append(
-                        RankableCandidate(
-                            index=call_idx,
-                            qa=pre_qa,
-                            embeddings={e.model_key: e for e in embs},
-                            payload={
-                                "raw_tmp": raw_tmp,
-                                "actual_cost": artifact.actual_cost_usd,
-                                "embeddings": embs,
-                            },
-                        )
-                    )
-                except ProviderTimeoutUnknownError as exc:
-                    any_unknown = True
-                    unknown_reserved += per_candidate_est
-                    errors_or_unknown.append(
-                        CandidateGenerationResult(
-                            index=call_idx,
-                            asset_slug=f"{set_slug}_pool_{call_idx:02d}",
-                            status="unknown_billing",
-                            cost_usd=None,
-                            error=str(exc),
-                        )
-                    )
-                except Exception as exc:
-                    errors_or_unknown.append(
-                        CandidateGenerationResult(
-                            index=call_idx,
-                            asset_slug=f"{set_slug}_pool_{call_idx:02d}",
-                            status="failed",
-                            cost_usd=0.0,
-                            error=str(exc),
-                        )
-                    )
+                )
+                batched_pool = []
+            except Exception:
+                batched_pool = None
 
+            if batched_pool is not None:
+                for call_idx, artifact in enumerate(batched_pool, start=1):
+                    try:
+                        known_cost += float(artifact.actual_cost_usd)
+                        raw_tmp = tmp_root / f"bgm_pool_{call_idx:02d}{artifact.codec_ext}"
+                        raw_tmp.write_bytes(artifact.audio_bytes)
+                        _, pre_qa = inspect_audio_file(
+                            raw_tmp,
+                            version_id=f"bgm_pool@{call_idx}",
+                            role=preset.role,
+                            preset=preset,
+                        )
+                        inline_clap = _decode_inline_clap_embedding(
+                            (artifact.metadata or {}).get("clap_embedding")
+                        )
+                        if inline_clap is not None:
+                            embs: list[EmbeddingResult] = []
+                            try:
+                                embs.append(extract_acoustic_32d_from_file(raw_tmp))
+                            except Exception:
+                                pass
+                            embs.append(inline_clap)
+                        else:
+                            embs = extract_dual_embeddings(
+                                raw_tmp,
+                                prompt=compiled_prompt,
+                                worker_url=config.worker.worker_url,
+                                try_worker_clap=try_worker_clap,
+                                http_client=http_client,
+                            )
+                        pool.append(
+                            RankableCandidate(
+                                index=call_idx,
+                                qa=pre_qa,
+                                embeddings={e.model_key: e for e in embs},
+                                payload={
+                                    "raw_tmp": raw_tmp,
+                                    "actual_cost": artifact.actual_cost_usd,
+                                    "embeddings": embs,
+                                },
+                            )
+                        )
+                    except Exception as exc:
+                        errors_or_unknown.append(
+                            CandidateGenerationResult(
+                                index=call_idx,
+                                asset_slug=f"{set_slug}_pool_{call_idx:02d}",
+                                status="failed",
+                                cost_usd=0.0,
+                                error=str(exc),
+                            )
+                        )
+            else:
+                for call_idx in range(1, total_calls + 1):
+                    _emit_progress(
+                        progress_callback,
+                        f"Best-of-N BGM 후보 생성 중 ({call_idx}/{total_calls})...",
+                        call_idx - 1,
+                        total_calls + 2,
+                    )
+                    cand_seed = (seed_base + call_idx - 1) if seed_base is not None else None
+                    try:
+                        artifact = _call_provider_generate_bgm(
+                            provider,
+                            prompt=compiled_prompt,
+                            duration_sec=duration_sec,
+                            bpm=bpm,
+                            instrumental=instrumental,
+                            seed=cand_seed,
+                            negative_prompt=negative_prompt,
+                            quality_mode=quality_mode,
+                            task_type=task_type,
+                            reference_audio_b64=reference_audio_b64,
+                            src_audio_b64=src_audio_b64,
+                            audio_cover_strength=audio_cover_strength,
+                            repainting_start=repainting_start_sec,
+                            repainting_end=repainting_end_sec,
+                        )
+                        known_cost += float(artifact.actual_cost_usd)
+                        raw_tmp = tmp_root / f"bgm_pool_{call_idx:02d}{artifact.codec_ext}"
+                        raw_tmp.write_bytes(artifact.audio_bytes)
+                        _, pre_qa = inspect_audio_file(
+                            raw_tmp,
+                            version_id=f"bgm_pool@{call_idx}",
+                            role=preset.role,
+                            preset=preset,
+                        )
+                        embs = extract_dual_embeddings(
+                            raw_tmp,
+                            prompt=compiled_prompt,
+                            worker_url=config.worker.worker_url,
+                            try_worker_clap=try_worker_clap,
+                            http_client=http_client,
+                        )
+                        pool.append(
+                            RankableCandidate(
+                                index=call_idx,
+                                qa=pre_qa,
+                                embeddings={e.model_key: e for e in embs},
+                                payload={
+                                    "raw_tmp": raw_tmp,
+                                    "actual_cost": artifact.actual_cost_usd,
+                                    "embeddings": embs,
+                                },
+                            )
+                        )
+                    except ProviderTimeoutUnknownError as exc:
+                        any_unknown = True
+                        unknown_reserved += per_candidate_est
+                        errors_or_unknown.append(
+                            CandidateGenerationResult(
+                                index=call_idx,
+                                asset_slug=f"{set_slug}_pool_{call_idx:02d}",
+                                status="unknown_billing",
+                                cost_usd=None,
+                                error=str(exc),
+                            )
+                        )
+                    except Exception as exc:
+                        errors_or_unknown.append(
+                            CandidateGenerationResult(
+                                index=call_idx,
+                                asset_slug=f"{set_slug}_pool_{call_idx:02d}",
+                                status="failed",
+                                cost_usd=0.0,
+                                error=str(exc),
+                            )
+                        )
+
+            _emit_progress(
+                progress_callback,
+                f"QA·CLAP 프롬프트 일치도·취향 리랭킹으로 상위 {count}곡 선별 중...",
+                total_calls,
+                total_calls + 2,
+            )
             selected_pool, breakdowns = rank_candidates_with_mmr(
                 pool,
                 top_k=count,
@@ -1197,6 +1556,12 @@ def execute_bgm_job(
             archived_count = max(0, len(pool) - len(selected_pool))
 
             for slot_idx, chosen in enumerate(selected_pool, start=1):
+                _emit_progress(
+                    progress_callback,
+                    f"선별곡 스튜디오 마스터링 중 ({slot_idx}/{len(selected_pool)})...",
+                    total_calls + 1,
+                    total_calls + 2,
+                )
                 candidates.append(
                     _ingest_and_master_bgm(
                         slot_idx=slot_idx,
@@ -1223,6 +1588,9 @@ def execute_bgm_job(
         "set_slug": set_slug,
         "preset_id": preset.preset_id,
         "quality_mode": quality_mode,
+        "task_type": task_type,
+        "reference_version_id": reference_version_id,
+        "source_version_id": source_version_id,
         "oversample_factor": oversample_factor,
         "archived_candidates_count": archived_count,
         "ranking_breakdowns": ranking_breakdowns,

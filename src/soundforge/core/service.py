@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import io
+import zipfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -841,6 +844,112 @@ class SoundForgeService:
             "files_deleted": files_deleted,
         }
 
+    def _workspace_total_bytes(self) -> int:
+        root = self.paths.workspace
+        if not root.is_dir():
+            return 0
+        total = 0
+        for p in root.rglob("*"):
+            if p.is_file():
+                try:
+                    total += p.stat().st_size
+                except OSError:
+                    pass
+        return total
+
+    def cleanup_rejected_versions(self) -> dict[str, Any]:
+        """Bulk-delete rejected draft versions & files (preserving anchors & exports)."""
+        snapshot = self.store.build_tree_snapshot()
+        anchored_ids = {a.version_id for a in self.store.list_reference_anchors()}
+        target_ids: list[str] = []
+        skipped_protected = 0
+
+        for s in snapshot.get("sets", []):
+            for a in s.get("assets", []):
+                for v in a.get("versions", []):
+                    if v.get("review_status") != "rejected":
+                        continue
+                    vid = str(v["id"])
+                    if vid in anchored_ids or bool(v.get("exports")):
+                        skipped_protected += 1
+                        continue
+                    target_ids.append(vid)
+
+        before_bytes = self._workspace_total_bytes()
+        deleted_version_ids: list[str] = []
+        files_deleted = 0
+        for vid in target_ids:
+            try:
+                res = self.delete_version(vid)
+                deleted_version_ids.extend(res.get("deleted_version_ids") or [])
+                files_deleted += int(res.get("files_deleted") or 0)
+            except KeyError:
+                # Already pruned alongside a child/parent version
+                continue
+
+        after_bytes = self._workspace_total_bytes()
+        freed_bytes = max(0, before_bytes - after_bytes)
+        return {
+            "deleted_version_ids": deleted_version_ids,
+            "deleted_count": len(deleted_version_ids),
+            "files_deleted": files_deleted,
+            "freed_bytes": freed_bytes,
+            "skipped_protected": skipped_protected,
+        }
+
+    def build_approved_zip_bundle(self) -> tuple[bytes, int, list[str]]:
+        """Package all approved versions + COMPLIANCE_REPORT.md into a ready-to-import ZIP."""
+        snapshot = self.store.build_tree_snapshot()
+        bible = self.get_audio_bible()
+        config = self.get_config()
+        base_out = (bible.default_output_dir or config.default_output_dir or "Assets/Audio").strip(
+            "/"
+        )
+
+        buf = io.BytesIO()
+        included_paths: list[str] = []
+        seen_arcnames: set[str] = set()
+        approved_count = 0
+
+        with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for s in snapshot.get("sets", []):
+                for a in s.get("assets", []):
+                    default_rel = str(a.get("default_rel_path") or "").lstrip("/")
+                    for v in a.get("versions", []):
+                        if v.get("review_status") != "approved":
+                            continue
+                        src_abs = (self.paths.agent_dir / str(v["rel_path"])).resolve()
+                        if not src_abs.is_file():
+                            continue
+                        ext = src_abs.suffix.lower() or ".wav"
+                        if default_rel:
+                            rel_p = Path(default_rel).with_suffix(ext)
+                            arc = f"{base_out}/{rel_p.as_posix()}"
+                        else:
+                            arc = f"{base_out}/{a['slug']}_v{v['seq_num']}{ext}"
+                        if arc in seen_arcnames:
+                            p = Path(arc)
+                            arc = f"{p.parent.as_posix()}/{p.stem}_v{v['seq_num']}{p.suffix}"
+                        seen_arcnames.add(arc)
+                        zf.write(src_abs, arcname=arc)
+                        included_paths.append(arc)
+                        approved_count += 1
+
+            report_md = self.export_compliance_report(fmt="md")
+            zf.writestr("COMPLIANCE_REPORT.md", report_md.encode("utf-8"))
+            readme = (
+                f"CueCraft Studio — Approved Game Audio Bundle\n"
+                f"Project: {bible.project_name}\n"
+                f"Approved Audio Assets: {approved_count}\n"
+                f"Generated At: {utc_now_iso()}\n\n"
+                f"Import Guide:\n"
+                f"- Unity / Unreal / Godot: Drag '{base_out}/' directly into your project.\n"
+                f"- Commercial Provenance: See COMPLIANCE_REPORT.md for SHA-256 & licenses.\n"
+            )
+            zf.writestr("README_IMPORT.txt", readme.encode("utf-8"))
+
+        return buf.getvalue(), approved_count, included_paths
+
     def review_version(
         self,
         version_id: str,
@@ -1087,6 +1196,8 @@ class SoundForgeService:
         oversample_factor: int | None = None,
         allow_paid_oversample: bool = False,
         quality_mode: Literal["ultra", "high", "fast"] | None = None,
+        reference_version_id: str | None = None,
+        use_pinned_anchor: bool = False,
         provider_instance: Any | None = None,
         http_client: Any | None = None,
     ) -> dict[str, Any]:
@@ -1131,6 +1242,8 @@ class SoundForgeService:
                 quality_mode=route["quality_mode"] or "ultra",
                 oversample_factor=route["oversample_factor"],
                 allow_paid_oversample=allow_paid_oversample,
+                reference_version_id=reference_version_id,
+                use_pinned_anchor=use_pinned_anchor,
                 provider_instance=provider_instance,
                 http_client=http_client,
             )
@@ -1191,6 +1304,7 @@ class SoundForgeService:
         seed_base: int | None = None,
         provider_instance: Any | None = None,
         http_client: Any | None = None,
+        progress_callback: Callable[[str, int, int], None] | None = None,
     ) -> JobRecord:
         return execute_sfx_job(
             self,
@@ -1199,6 +1313,7 @@ class SoundForgeService:
             seed_base=seed_base,
             provider_instance=provider_instance,
             http_client=http_client,
+            progress_callback=progress_callback,
         )
 
     def get_job(self, job_id_or_quote_id: str) -> JobRecord:
@@ -1224,6 +1339,13 @@ class SoundForgeService:
         quality_mode: Literal["ultra", "high", "fast"] = "ultra",
         oversample_factor: int = 1,
         allow_paid_oversample: bool = False,
+        task_type: Literal["text2music", "cover", "repaint"] = "text2music",
+        reference_version_id: str | None = None,
+        use_pinned_anchor: bool = False,
+        source_version_id: str | None = None,
+        audio_cover_strength: float = 0.72,
+        repainting_start_sec: float | None = None,
+        repainting_end_sec: float | None = None,
         provider_instance: Any | None = None,
         http_client: Any | None = None,
     ) -> dict[str, Any]:
@@ -1243,6 +1365,13 @@ class SoundForgeService:
             quality_mode=quality_mode,
             oversample_factor=oversample_factor,
             allow_paid_oversample=allow_paid_oversample,
+            task_type=task_type,
+            reference_version_id=reference_version_id,
+            use_pinned_anchor=use_pinned_anchor,
+            source_version_id=source_version_id,
+            audio_cover_strength=audio_cover_strength,
+            repainting_start_sec=repainting_start_sec,
+            repainting_end_sec=repainting_end_sec,
             provider_instance=provider_instance,
             http_client=http_client,
         )
@@ -1255,6 +1384,7 @@ class SoundForgeService:
         seed_base: int | None = None,
         provider_instance: Any | None = None,
         http_client: Any | None = None,
+        progress_callback: Callable[[str, int, int], None] | None = None,
     ) -> JobRecord:
         return execute_bgm_job(
             self,
@@ -1263,6 +1393,108 @@ class SoundForgeService:
             seed_base=seed_base,
             provider_instance=provider_instance,
             http_client=http_client,
+            progress_callback=progress_callback,
+        )
+
+    def _resolve_set_slug_for_asset(self, asset_slug: str) -> str:
+        snap = self.store.build_tree_snapshot(asset_slug=asset_slug)
+        sets = snap.get("sets") or []
+        if sets:
+            return str(sets[0]["slug"])
+        return asset_slug
+
+    def remaster_bgm_version(
+        self,
+        version_id: str,
+        *,
+        quality_mode: Literal["ultra", "high", "fast"] = "ultra",
+        audio_cover_strength: float = 0.72,
+        prompt_override: str | None = None,
+        provider_instance: Any | None = None,
+        http_client: Any | None = None,
+        progress_callback: Callable[[str, int, int], None] | None = None,
+    ) -> JobRecord:
+        """Remaster an existing BGM draft into XL-SFT studio quality while preserving melody."""
+        ver = self.store.get_version(version_id)
+        asset = self.store.get_asset(ver.asset_id)
+        set_slug = self._resolve_set_slug_for_asset(asset.slug)
+        dur_sec = max(4.0, min(300.0, round(float(ver.duration_ms or 30000) / 1000.0, 2)))
+        eff_prompt = (
+            (prompt_override or "").strip() or ver.prompt or ver.display_name or asset.slug
+        )
+        base_disp = (ver.display_name or asset.slug).strip()
+        quote = self.estimate_bgm(
+            prompt=eff_prompt,
+            set_slug=set_slug,
+            display_name=f"{base_disp} (XL-SFT 리마스터)"[:80],
+            count=1,
+            duration_sec=dur_sec,
+            instrumental=True,
+            preset_id="bgm_master_wav",
+            quality_mode=quality_mode,
+            oversample_factor=1,
+            allow_paid_oversample=True,
+            task_type="cover",
+            source_version_id=ver.id,
+            audio_cover_strength=max(0.15, min(1.0, float(audio_cover_strength))),
+            provider_instance=provider_instance,
+            http_client=http_client,
+        )
+        return self.generate_bgm(
+            quote_id=quote["quote_id"],
+            provider_instance=provider_instance,
+            http_client=http_client,
+            progress_callback=progress_callback,
+        )
+
+    def repaint_bgm_section(
+        self,
+        version_id: str,
+        *,
+        start_sec: float,
+        end_sec: float,
+        prompt_override: str | None = None,
+        quality_mode: Literal["ultra", "high", "fast"] = "ultra",
+        provider_instance: Any | None = None,
+        http_client: Any | None = None,
+        progress_callback: Callable[[str, int, int], None] | None = None,
+    ) -> JobRecord:
+        """Re-compose only a selected time range [start_sec, end_sec] of an existing BGM."""
+        ver = self.store.get_version(version_id)
+        asset = self.store.get_asset(ver.asset_id)
+        set_slug = self._resolve_set_slug_for_asset(asset.slug)
+        dur_sec = max(4.0, min(300.0, round(float(ver.duration_ms or 30000) / 1000.0, 2)))
+        s_sec = max(0.0, float(start_sec))
+        e_sec = min(dur_sec, float(end_sec))
+        if e_sec - s_sec < 0.5:
+            raise ValueError("리페인트 구간은 최소 0.5초 이상 선택해야 합니다.")
+        eff_prompt = (
+            (prompt_override or "").strip() or ver.prompt or ver.display_name or asset.slug
+        )
+        base_disp = (ver.display_name or asset.slug).strip()
+        quote = self.estimate_bgm(
+            prompt=eff_prompt,
+            set_slug=set_slug,
+            display_name=f"{base_disp} ({s_sec:.0f}~{e_sec:.0f}s 리페인트)"[:80],
+            count=1,
+            duration_sec=dur_sec,
+            instrumental=True,
+            preset_id="bgm_master_wav",
+            quality_mode=quality_mode,
+            oversample_factor=1,
+            allow_paid_oversample=True,
+            task_type="repaint",
+            source_version_id=ver.id,
+            repainting_start_sec=round(s_sec, 2),
+            repainting_end_sec=round(e_sec, 2),
+            provider_instance=provider_instance,
+            http_client=http_client,
+        )
+        return self.generate_bgm(
+            quote_id=quote["quote_id"],
+            provider_instance=provider_instance,
+            http_client=http_client,
+            progress_callback=progress_callback,
         )
 
     def update_worker_config(

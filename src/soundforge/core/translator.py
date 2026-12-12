@@ -10,9 +10,11 @@ Translation priority chain (never raises; always falls back cleanly):
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+from pathlib import Path
 from typing import Any, Literal
 
 import httpx
@@ -23,6 +25,51 @@ Modality = Literal["sfx", "bgm", "ambience"]
 
 _HANGUL_RE = re.compile(r"[\uac00-\ud7a3]")
 _TRANSLATION_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
+_DISK_CACHE_MAX_ITEMS = 500
+
+
+def _disk_cache_path() -> Path:
+    base = os.environ.get("SOUNDFORGE_HOME", "").strip()
+    root = Path(base) if base else (Path.home() / ".soundforge")
+    return root / "llm_translation_cache.json"
+
+
+def _disk_cache_key(prompt: str, scope: str) -> str:
+    return hashlib.sha256(f"{scope}::{prompt}".encode()).hexdigest()[:24]
+
+
+def _load_disk_cache_entry(key: str) -> dict[str, Any] | None:
+    path = _disk_cache_path()
+    try:
+        if not path.is_file():
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+        val = data.get(key) if isinstance(data, dict) else None
+        return dict(val) if isinstance(val, dict) else None
+    except Exception:
+        return None
+
+
+def _save_disk_cache_entries(entries: dict[str, dict[str, Any]]) -> None:
+    if not entries:
+        return
+    path = _disk_cache_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        existing: dict[str, Any] = {}
+        if path.is_file():
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                existing = raw
+        existing.update(entries)
+        if len(existing) > _DISK_CACHE_MAX_ITEMS:
+            keys_to_keep = list(existing.keys())[-_DISK_CACHE_MAX_ITEMS:]
+            existing = {k: existing[k] for k in keys_to_keep}
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(existing, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception:
+        pass
 
 _SFX_SYSTEM_PROMPT = (
     "You are a veteran game sound designer translating Korean audio requests into vivid, "
@@ -270,9 +317,7 @@ def _translate_via_gemini(
 ) -> dict[str, Any] | None:
     configured = os.environ.get("SOUNDFORGE_GEMINI_MODEL", "").strip()
     candidate_models = (
-        [configured]
-        if configured
-        else ["gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite"]
+        [configured] if configured else ["gemini-2.5-flash-lite", "gemini-2.5-flash"]
     )
     sys_prompt = _select_system_prompt(modality_hint, default_modality)
     user_msg = f"Korean request: {prompt}"
@@ -485,9 +530,15 @@ def translate_sound_prompt(
         if gemini_key
         else ("ollama" if ollama_url else ("openai" if openai_key else "local_dict"))
     )
-    cache_key = (raw, f"{eff_mod}:{modality_override or ''}:{preferred_backend}")
-    if llm_http_client is None and cache_key in _TRANSLATION_CACHE:
-        return dict(_TRANSLATION_CACHE[cache_key])
+    cache_scope = f"{eff_mod}:{modality_override or ''}:{preferred_backend}"
+    cache_key = (raw, cache_scope)
+    if llm_http_client is None:
+        if cache_key in _TRANSLATION_CACHE:
+            return dict(_TRANSLATION_CACHE[cache_key])
+        disk_hit = _load_disk_cache_entry(_disk_cache_key(raw, cache_scope))
+        if disk_hit is not None:
+            _TRANSLATION_CACHE[cache_key] = dict(disk_hit)
+            return dict(disk_hit)
 
     llm_data: dict[str, Any] | None = None
     backend = "local_dict"
@@ -582,4 +633,182 @@ def translate_sound_prompt(
 
     if llm_http_client is None:
         _TRANSLATION_CACHE[cache_key] = dict(result)
+        if result["translator_backend"] in ("gemini", "ollama", "openai"):
+            _save_disk_cache_entries({_disk_cache_key(raw, cache_scope): dict(result)})
     return result
+
+
+_BATCH_TRANSLATE_PROMPT = (
+    "You are a veteran game audio director translating a JSON array of Korean audio requests "
+    "into high-craft English prompts for Stable Audio (SFX/Ambience) or ACE-Step 1.5 XL-SFT (BGM). "
+    "Return ONLY a JSON object with key \"items\" containing an array of the exact same length "
+    "and order as input. Each object MUST have: "
+    '"prompt_en" (vivid English sound design prompt for SFX/ambience, or natural comma-separated '
+    "studio music caption with instruments & wide stereo mix cues for BGM), "
+    '"set_slug" (short lowercase ASCII snake_case 2-4 words), '
+    '"modality" ("sfx" | "bgm" | "ambience"), '
+    '"duration_sec" (number), and optional "bpm" (integer 40-240 for BGM or null).'
+)
+
+
+def translate_sound_prompts_batch(
+    items: list[tuple[str, Modality, Modality | None]],
+    *,
+    llm_http_client: httpx.Client | None = None,
+) -> list[dict[str, Any]]:
+    """Batch-translate Korean prompts in a single Gemini JSON call to cut input tokens ~75%.
+
+    Each tuple is `(prompt, default_modality, modality_override)`. Populates both memory and
+    persistent disk caches so subsequent single calls hit cache at zero token cost.
+    """
+    if not items:
+        return []
+    load_dotenv_file()
+    gemini_key = (
+        os.environ.get("GEMINI_API_KEY", "").strip()
+        or os.environ.get("GOOGLE_API_KEY", "").strip()
+    )
+
+    results: list[dict[str, Any] | None] = [None] * len(items)
+    pending_indices: list[int] = []
+    pending_payload: list[dict[str, Any]] = []
+
+    for idx, (prompt, def_mod, mod_ov) in enumerate(items):
+        raw = (prompt or "").strip()
+        eff_mod: Modality = mod_ov or def_mod
+        if not raw or not _HANGUL_RE.search(raw):
+            results[idx] = translate_sound_prompt(
+                raw,
+                default_modality=def_mod,
+                modality_override=mod_ov,
+                llm_http_client=llm_http_client,
+            )
+            continue
+        scope = f"{eff_mod}:{mod_ov or ''}:gemini"
+        ck = (raw, scope)
+        if llm_http_client is None:
+            cached = _TRANSLATION_CACHE.get(ck) or _load_disk_cache_entry(
+                _disk_cache_key(raw, scope)
+            )
+            if cached is not None:
+                _TRANSLATION_CACHE[ck] = dict(cached)
+                results[idx] = dict(cached)
+                continue
+        if gemini_key:
+            pending_indices.append(idx)
+            pending_payload.append(
+                {
+                    "index": len(pending_payload),
+                    "korean": raw,
+                    "preferred_modality": mod_ov or def_mod,
+                }
+            )
+
+    if gemini_key and len(pending_payload) >= 2:
+        configured = os.environ.get("SOUNDFORGE_GEMINI_MODEL", "").strip()
+        candidate_models = (
+            [configured] if configured else ["gemini-2.5-flash-lite", "gemini-2.5-flash"]
+        )
+        body = {
+            "systemInstruction": {"parts": [{"text": _BATCH_TRANSLATE_PROMPT}]},
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [{"text": json.dumps(pending_payload, ensure_ascii=False)}],
+                }
+            ],
+            "generationConfig": {
+                "temperature": 0.25,
+                "responseMimeType": "application/json",
+                "maxOutputTokens": min(2400, 260 * len(pending_payload)),
+            },
+        }
+        batch_items: list[dict[str, Any]] | None = None
+        try:
+            for model in candidate_models:
+                url = (
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}"
+                    f":generateContent?key={gemini_key}"
+                )
+                if llm_http_client is not None:
+                    resp = llm_http_client.post(url, json=body, timeout=18.0)
+                else:
+                    with httpx.Client() as client:
+                        resp = client.post(url, json=body, timeout=18.0)
+                if resp.status_code == 404:
+                    continue
+                if resp.status_code != 200:
+                    break
+                text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                parsed = _extract_json_object(str(text))
+                if parsed and isinstance(parsed.get("items"), list):
+                    batch_items = [x for x in parsed["items"] if isinstance(x, dict)]
+                    break
+        except Exception:
+            batch_items = None
+
+        if batch_items and len(batch_items) == len(pending_indices):
+            disk_updates: dict[str, dict[str, Any]] = {}
+            for orig_idx, row in zip(pending_indices, batch_items, strict=True):
+                raw_p, def_mod, mod_ov = items[orig_idx]
+                eff_mod = mod_ov or def_mod
+                p_en = str(row.get("prompt_en") or "").strip()
+                if not p_en:
+                    continue
+                raw_mod = str(row.get("modality") or "").strip().lower()
+                chosen_mod: Modality = (
+                    mod_ov
+                    if mod_ov is not None
+                    else (raw_mod if raw_mod in ("sfx", "bgm", "ambience") else eff_mod)  # type: ignore[assignment]
+                )
+                slug = _clean_slug(
+                    str(row.get("set_slug") or p_en),
+                    "bgm_track" if chosen_mod == "bgm" else "game_sfx",
+                )
+                sug_dur: float | None = None
+                try:
+                    if row.get("duration_sec") is not None:
+                        v = float(row["duration_sec"])
+                        if 0.3 <= v <= 180.0:
+                            sug_dur = round(v, 2)
+                except (TypeError, ValueError):
+                    pass
+                sug_bpm: int | None = None
+                try:
+                    if row.get("bpm") is not None:
+                        bv = int(round(float(row["bpm"])))
+                        if 40 <= bv <= 240:
+                            sug_bpm = bv
+                except (TypeError, ValueError):
+                    pass
+                res_obj = {
+                    "prompt_en": p_en,
+                    "set_slug": slug,
+                    "modality": chosen_mod,
+                    "suggested_duration_sec": sug_dur,
+                    "suggested_bpm": sug_bpm,
+                    "translator_backend": "gemini",
+                }
+                results[orig_idx] = res_obj
+                scope = f"{eff_mod}:{mod_ov or ''}:gemini"
+                if llm_http_client is None:
+                    _TRANSLATION_CACHE[(raw_p.strip(), scope)] = dict(res_obj)
+                    disk_updates[_disk_cache_key(raw_p.strip(), scope)] = dict(res_obj)
+            if disk_updates:
+                _save_disk_cache_entries(disk_updates)
+
+    # Fill any remaining uncached/fallback items cleanly
+    final: list[dict[str, Any]] = []
+    for idx, (prompt, def_mod, mod_ov) in enumerate(items):
+        if results[idx] is not None:
+            final.append(results[idx])  # type: ignore[arg-type]
+        else:
+            final.append(
+                translate_sound_prompt(
+                    prompt,
+                    default_modality=def_mod,
+                    modality_override=mod_ov,
+                    llm_http_client=llm_http_client,
+                )
+            )
+    return final

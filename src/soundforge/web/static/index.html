@@ -1593,6 +1593,8 @@
 
     <div class="header-actions">
       <button class="ghost sm" onclick="document.getElementById('uploadModal').showModal()">+ 업로드</button>
+      <button class="ghost sm" id="downloadBundleBtn" onclick="downloadApprovedBundle()" title="승인된 사운드 전체 + 상업 컴플라이언스 리포트 ZIP 다운로드">📦 승인 ZIP</button>
+      <button class="ghost sm" id="cleanupRejectedBtn" onclick="cleanupRejectedDrafts()" title="반려된 초안 파일 일괄 정리">🧹 거절 정리</button>
       <button class="ghost sm" id="prefsBtn" onclick="openPrefsModal()">취향 학습 (0)</button>
       <button class="ghost sm" onclick="openSettingsModal('bible')">설정</button>
       <span id="userBadge" class="status-chip" style="display:none; cursor:default;" title="현재 로그인 사용자"></span>
@@ -1716,6 +1718,11 @@
                   <option value="high">고품질 스튜디오 (SFT · 45스텝)</option>
                   <option value="fast">빠른 초안 (XL-Turbo · 8스텝)</option>
                 </select>
+              </div>
+              <div id="bgmAnchorWrap" style="display:flex; align-items:flex-end; padding-bottom:6px;">
+                <label class="check-row" title="고정해둔 BGM 기준 앵커의 음색·분위기를 다음 작곡에 반영합니다">
+                  <input id="bgmUseAnchorCheck" type="checkbox" /> ⭐ 핀 앵커 스타일 반영
+                </label>
               </div>
               <div id="bgmBpmWrap" style="display:none;">
                 <label class="field-label" for="bgmBpmInput">BPM (선택)</label>
@@ -1900,6 +1907,7 @@
                 </div>
                 <button class="ghost sm" onclick="assignSlot('A')" title="현재 버전을 A 슬롯에 저장">→A</button>
                 <button class="ghost sm" onclick="assignSlot('B')" title="현재 버전을 B 슬롯에 저장">→B</button>
+                <button id="lufsMatchBtn" class="accent sm" onclick="toggleLufsMatch()" title="A/B 비교 시 음량(LUFS) 차이를 자동 보정해 공정하게 비교">⚖ LUFS 보정 ON</button>
                 <div class="vol-wrap" title="모니터 볼륨">
                   <span>🔊</span>
                   <input id="monitorVol" type="range" min="0" max="1" step="0.02" value="0.85" />
@@ -1916,7 +1924,9 @@
               <div class="transport-left">
                 <button id="playToggleBtn" class="primary pill-btn" onclick="togglePlay()">▶ 재생 (Space)</button>
                 <button id="loopBtn" class="ghost sm pill-btn" onclick="toggleLoop()">🔁 루프 OFF</button>
-                <button id="loopSeamBtn" class="ghost sm pill-btn" style="display:none;" onclick="playLoopSeamJump()" title="루프 이음새 확인">루프 이음새 점프</button>
+                <button id="loopSeamBtn" class="ghost sm pill-btn" style="display:none;" onclick="playLoopSeamJump()" title="끝 1.5초 → 처음 1.5초(총 3초) 루프 이음새 확인">🔁 3초 이음새 확인</button>
+                <button id="remasterBgmBtn" class="accent sm pill-btn" style="display:none;" onclick="startRemasterCurrentVersion()" title="현재 BGM 멜로디·구조를 유지하며 XL-SFT 50스텝 24-bit 최고품질로 리마스터">✨ 최고품질 리마스터</button>
+                <button id="repaintBgmBtn" class="ghost sm pill-btn" style="display:none;" onclick="startRepaintCurrentSelection()" title="파형에서 지정한 시작~끝 구간만 자연스럽게 재작곡(Repaint)">🎨 선택 구간 리페인트</button>
                 <button id="applySilenceBtn" class="sm pill-btn" style="display:none; color:var(--amber); border-color:rgba(251,191,36,0.38);" onclick="applySilenceCandidate()">✂ 앞 무음 자르기</button>
               </div>
               <div class="time-readout num">
@@ -2159,6 +2169,7 @@
               </div>
               <div class="row" style="margin-top:14px; gap:16px; flex-wrap:wrap;">
                 <label class="check-row"><input id="attenuatePeak" type="checkbox" checked /> 피크 감쇠 (-1 dBFS)</label>
+                <label class="check-row"><input id="monoBelowCheck" type="checkbox" /> 90Hz 이하 서브베이스 모노 정리</label>
                 <label class="check-row"><input id="useLoudnorm" type="checkbox" /> 2-pass loudnorm</label>
                 <label class="check-row"><input id="useTruePeakLimit" type="checkbox" checked /> 4x True-Peak 리미터</label>
               </div>
@@ -2558,6 +2569,8 @@
     // Web Audio Real-Time Monitoring & Live EQ + Compressor Chain
     let audioCtx = null;
     let masterGain = null;
+    let lufsMatchGain = null;
+    let lufsMatchEnabled = true;
     let dryGain = null;
     let wetGain = null;
     let hpNode = null;
@@ -2607,10 +2620,14 @@
         masterGain.gain.value = parseFloat(document.getElementById("monitorVol").value);
         masterGain.connect(audioCtx.destination);
 
+        lufsMatchGain = audioCtx.createGain();
+        lufsMatchGain.gain.value = 1.0;
+        lufsMatchGain.connect(masterGain);
+
         dryGain = audioCtx.createGain();
         wetGain = audioCtx.createGain();
-        dryGain.connect(masterGain);
-        wetGain.connect(masterGain);
+        dryGain.connect(lufsMatchGain);
+        wetGain.connect(lufsMatchGain);
 
         hpNode = audioCtx.createBiquadFilter();
         hpNode.type = "highpass";
@@ -2801,6 +2818,38 @@
     document.getElementById("monitorVol").addEventListener("input", (e) => {
       if (masterGain) masterGain.gain.value = parseFloat(e.target.value);
     });
+
+    function applyLufsMatchGain(versionId) {
+      if (!audioCtx || !lufsMatchGain) return;
+      const now = audioCtx.currentTime;
+      if (!lufsMatchEnabled) {
+        lufsMatchGain.gain.setTargetAtTime(1.0, now, 0.02);
+        return;
+      }
+      const v = versionMap[versionId || currentVersionId];
+      const lufs = v && v.qa ? Number(v.qa.lufs_i) : NaN;
+      if (!Number.isFinite(lufs)) {
+        lufsMatchGain.gain.setTargetAtTime(1.0, now, 0.02);
+        return;
+      }
+      const diffDb = Math.max(-12.0, Math.min(12.0, -14.0 - lufs));
+      lufsMatchGain.gain.setTargetAtTime(Math.pow(10, diffDb / 20.0), now, 0.02);
+    }
+
+    function toggleLufsMatch() {
+      lufsMatchEnabled = !lufsMatchEnabled;
+      const btn = document.getElementById("lufsMatchBtn");
+      if (btn) {
+        btn.className = lufsMatchEnabled ? "accent sm" : "ghost sm";
+        btn.textContent = lufsMatchEnabled ? "⚖ LUFS 보정 ON" : "⚖ LUFS 보정 OFF";
+      }
+      applyLufsMatchGain(currentVersionId);
+      showToast(
+        lufsMatchEnabled
+          ? "동일 음량(-14 LUFS) 자동 보정 켜짐 — A/B 품질만 공정하게 비교합니다."
+          : "LUFS 음량 보정 꺼짐 — 원본 음량 그대로 재생합니다."
+      );
+    }
 
     function toggleEqBypass() {
       eqBypass = !eqBypass;
@@ -3039,6 +3088,8 @@
       document.getElementById("bgmLoopMsInput").value = "0";
       const bq = document.getElementById("bgmQualitySelect");
       if (bq) bq.value = "ultra";
+      const ba = document.getElementById("bgmUseAnchorCheck");
+      if (ba) ba.checked = false;
       setGenMode("auto");
       document.getElementById("providerSelect").value = "";
       updateAutoModeBadge();
@@ -3291,7 +3342,8 @@
 
     function shortProviderLabel(p) {
       const map = {
-        stable_audio_open_small: "Stable Audio Open Small (AI SFX)",
+        stable_audio_open_small: "Stable Audio Open Small (빠른 AI SFX · 최대 11초)",
+        stable_audio_open_1_0: "Stable Audio Open 1.0 (고품질 SFX·환경음 · 최대 47초)",
         ace_step_1_5: "ACE-Step 1.5 XL-SFT (최고품질 AI BGM)",
       };
       return map[p.key] || p.label;
@@ -3325,6 +3377,8 @@
       document.getElementById("bgmLoopWrap").style.display = mode === "bgm" ? "block" : "none";
       const bqWrap = document.getElementById("bgmQualityWrap");
       if (bqWrap) bqWrap.style.display = mode === "sfx" ? "none" : "block";
+      const baWrap = document.getElementById("bgmAnchorWrap");
+      if (baWrap) baWrap.style.display = mode === "sfx" ? "none" : "flex";
       document.getElementById("sfxRankRow").style.display = "block";
 
       const promptEl = document.getElementById("promptInput");
@@ -4219,6 +4273,10 @@
       const isLoopRole = a && (a.role === "bgm" || a.role === "ambience");
       const seamBtn = document.getElementById("loopSeamBtn");
       if (seamBtn) seamBtn.style.display = isLoopRole ? "inline-flex" : "none";
+      const remasterBtn = document.getElementById("remasterBgmBtn");
+      if (remasterBtn) remasterBtn.style.display = isLoopRole ? "inline-flex" : "none";
+      const repaintBtn = document.getElementById("repaintBgmBtn");
+      if (repaintBtn) repaintBtn.style.display = isLoopRole ? "inline-flex" : "none";
 
       const qa = v.qa;
       const qb = document.getElementById("qaBadge");
@@ -4333,6 +4391,7 @@
         stopAudio();
         await ensureAudioCtx();
         syncLiveAudioChain();
+        applyLufsMatchGain(versionId);
         const buf = await loadAudioBuffer(versionId);
         const src = audioCtx.createBufferSource();
         src.buffer = buf;
@@ -4400,6 +4459,7 @@
         stopAudio();
         await ensureAudioCtx();
         syncLiveAudioChain();
+        applyLufsMatchGain(currentVersionId);
         const buf = await loadAudioBuffer(currentVersionId);
         const s = Math.max(0, parseFloat(document.getElementById("trimStartMs").value || "0") / 1000);
         const e = Math.min(buf.duration, parseFloat(document.getElementById("trimEndMs").value || waveData.duration_ms) / 1000);
@@ -4609,7 +4669,11 @@
       return `${m}:${String(s).padStart(2, "0")}`;
     }
 
-    function setQuoteLoading(active, isBgm = false, count = 1) {
+    let quoteServerStage = "";
+    let activeTaskPollTimer = null;
+    const ACTIVE_TASK_STORAGE_KEY = "cuecraft_active_async_task";
+
+    function setQuoteLoading(active, isBgm = false, count = 1, customTitle = "") {
       quoteGenerating = !!active;
       const overlay = document.getElementById("quoteLoadingOverlay");
       const titleEl = document.getElementById("quoteLoadingTitle");
@@ -4628,32 +4692,128 @@
 
       if (!overlay) return;
       if (!quoteGenerating) {
+        quoteServerStage = "";
         overlay.classList.remove("active");
         return;
       }
 
-      const kindTxt = isBgm ? "AI BGM 작곡 중..." : "AI 사운드 생성 중...";
+      const kindTxt = customTitle || (isBgm ? "AI BGM 작곡 중..." : "AI 사운드 생성 중...");
       if (titleEl) titleEl.textContent = count > 1 ? `${kindTxt} (${count}개)` : kindTxt;
-      if (subEl) subEl.textContent = "GPU 워커 연결 및 AI 모델 준비 중입니다...";
+      if (subEl) subEl.textContent = quoteServerStage || "GPU 워커 연결 및 AI 모델 준비 중입니다...";
       if (timerEl) timerEl.textContent = "경과 시간 0:00";
+      document.getElementById("quoteBox").classList.add("visible");
       overlay.classList.add("active");
 
       const startedAt = Date.now();
       quoteTimerInterval = setInterval(() => {
         const sec = Math.floor((Date.now() - startedAt) / 1000);
         if (timerEl) timerEl.textContent = `경과 시간 ${formatElapsed(sec)}`;
-        if (subEl) {
+        if (subEl && !quoteServerStage) {
           if (sec >= 35) {
             subEl.textContent = isBgm
-              ? "2-pass LUFS 마스터링·디하셔·True-Peak 리미터(-1.0 dBTP) 마무리 중입니다..."
+              ? "2-pass LUFS 마스터링·서브베이스 모노 정리·True-Peak 리미터 마무리 중입니다..."
               : "고품질 오디오 렌더링 및 자동 QA 검수를 마무리하는 중입니다...";
           } else if (sec >= 5) {
             subEl.textContent = isBgm
-              ? "ACE-Step 1.5 XL-SFT가 고해상도 50스텝으로 작곡·편곡 중입니다... (40~80초 소요)"
+              ? "ACE-Step 1.5 XL-SFT가 고해상도 50스텝으로 작곡·편곡 중입니다... (30~70초 소요)"
               : "Stable Audio가 사운드 파형을 생성하는 중입니다... (최초 기동 시 15~25초 소요)";
           }
         }
       }, 500);
+    }
+
+    function updateQuoteServerStage(stageKo) {
+      if (!stageKo) return;
+      quoteServerStage = stageKo;
+      const subEl = document.getElementById("quoteLoadingSub");
+      if (subEl) subEl.textContent = stageKo;
+    }
+
+    function pollAsyncTask(taskId, opts = {}) {
+      const { isBgm = true, count = 1, title = "", onComplete = null } = opts;
+      try {
+        sessionStorage.setItem(
+          ACTIVE_TASK_STORAGE_KEY,
+          JSON.stringify({ taskId, isBgm, count, title, projectId: activeProjectId })
+        );
+      } catch {}
+
+      return new Promise((resolve, reject) => {
+        if (activeTaskPollTimer) {
+          clearInterval(activeTaskPollTimer);
+          activeTaskPollTimer = null;
+        }
+        const checkOnce = async () => {
+          try {
+            const st = await api(`/api/jobs/tasks/${encodeURIComponent(taskId)}`);
+            if (st.stage_ko) updateQuoteServerStage(st.stage_ko);
+            if (st.status === "succeeded") {
+              clearInterval(activeTaskPollTimer);
+              activeTaskPollTimer = null;
+              try { sessionStorage.removeItem(ACTIVE_TASK_STORAGE_KEY); } catch {}
+              if (onComplete) await onComplete(st.job);
+              resolve(st.job);
+            } else if (st.status === "failed") {
+              clearInterval(activeTaskPollTimer);
+              activeTaskPollTimer = null;
+              try { sessionStorage.removeItem(ACTIVE_TASK_STORAGE_KEY); } catch {}
+              reject(new Error(st.error || "생성 작업이 실패했습니다."));
+            }
+          } catch (err) {
+            clearInterval(activeTaskPollTimer);
+            activeTaskPollTimer = null;
+            try { sessionStorage.removeItem(ACTIVE_TASK_STORAGE_KEY); } catch {}
+            reject(err);
+          }
+        };
+        activeTaskPollTimer = setInterval(checkOnce, 1000);
+        checkOnce();
+      });
+    }
+
+    async function resumePendingAsyncTaskIfAny() {
+      let saved = null;
+      try {
+        const raw = sessionStorage.getItem(ACTIVE_TASK_STORAGE_KEY);
+        if (raw) saved = JSON.parse(raw);
+      } catch { saved = null; }
+      if (!saved || !saved.taskId) return;
+      try {
+        const st = await api(`/api/jobs/tasks/${encodeURIComponent(saved.taskId)}`);
+        if (st.status !== "running") {
+          try { sessionStorage.removeItem(ACTIVE_TASK_STORAGE_KEY); } catch {}
+          if (st.status === "succeeded" && st.job) {
+            await handleFinishedJobResult(st.job);
+          }
+          return;
+        }
+        setQuoteLoading(true, !!saved.isBgm, Number(saved.count || 1), saved.title || "");
+        if (st.stage_ko) updateQuoteServerStage(st.stage_ko);
+        const job = await pollAsyncTask(saved.taskId, saved);
+        setQuoteLoading(false);
+        cancelQuote();
+        await handleFinishedJobResult(job);
+      } catch {
+        setQuoteLoading(false);
+        try { sessionStorage.removeItem(ACTIVE_TASK_STORAGE_KEY); } catch {}
+      }
+    }
+
+    async function handleFinishedJobResult(job) {
+      const cands = (job && job.result && job.result.candidates) || [];
+      const firstOk = cands.find(c => c.status === "succeeded");
+      const firstErr = cands.find(c => c.error);
+      const targetVer = firstOk ? (firstOk.derived_version_id || firstOk.raw_version_id) : null;
+      if (!job || !job.result || job.result.succeeded_count === 0) {
+        showToast(`생성 실패: ${firstErr ? firstErr.error : "알 수 없는 오류"}`, true);
+      } else {
+        if (job.payload && job.payload.set_slug) {
+          collapsedSets.delete(setCollapseKey(activeProjectId, job.payload.set_slug));
+          saveCollapsedSets();
+        }
+        showToast(`${job.result.succeeded_count}종 생성 완료`);
+      }
+      await refreshState(targetVer);
     }
 
     async function requestEstimate() {
@@ -4670,6 +4830,7 @@
         const bpmRaw = document.getElementById("bgmBpmInput").value.trim();
         const osRaw = document.getElementById("oversampleSelect").value;
         const bqEl = document.getElementById("bgmQualitySelect");
+        const useAnchorEl = document.getElementById("bgmUseAnchorCheck");
         const loopRaw = parseFloat(document.getElementById("bgmLoopMsInput").value || "0");
         const bodyObj = {
           prompt,
@@ -4684,6 +4845,7 @@
           oversample_factor: osRaw ? parseInt(osRaw, 10) : null,
           allow_paid_oversample: osRaw ? parseInt(osRaw, 10) > 1 : false,
           quality_mode: bqEl ? bqEl.value : "ultra",
+          use_pinned_anchor: Boolean(useAnchorEl && useAnchorEl.checked),
         };
         currentQuote = await api("/api/smart-estimate", {
           method: "POST",
@@ -4757,34 +4919,148 @@
       btn.innerHTML = `<span class="cc-spinner-sm"></span> 생성 중...`;
       setQuoteLoading(true, isBgmJob, candCount);
       try {
-        const endpoint = isBgmJob ? "/api/bgm/generate" : "/api/sfx/generate";
-        const job = await api(endpoint, {
+        const startEndpoint = isBgmJob ? "/api/jobs/bgm/start" : "/api/jobs/sfx/start";
+        const started = await api(startEndpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ quote_id: currentQuote.quote_id }),
         });
+        if (started.stage_ko) updateQuoteServerStage(started.stage_ko);
+        const job = await pollAsyncTask(started.task_id, {
+          isBgm: isBgmJob,
+          count: candCount,
+        });
         setQuoteLoading(false);
         cancelQuote();
-        const cands = (job.result && job.result.candidates) || [];
-        const firstOk = cands.find(c => c.status === "succeeded");
-        const firstErr = cands.find(c => c.error);
-        const targetVer = firstOk ? (firstOk.derived_version_id || firstOk.raw_version_id) : null;
-        if (job.result.succeeded_count === 0) {
-          showToast(`생성 실패: ${firstErr ? firstErr.error : "알 수 없는 오류"}`, true);
-        } else {
-          if (job.payload && job.payload.set_slug) {
-            collapsedSets.delete(setCollapseKey(activeProjectId, job.payload.set_slug));
-            saveCollapsedSets();
-          }
-          showToast(`${job.result.succeeded_count}종 생성 완료`);
-        }
-        await refreshState(targetVer);
+        await handleFinishedJobResult(job);
       } catch (err) {
         showToast("생성 실패: " + err.message, true);
       } finally {
         setQuoteLoading(false);
         btn.disabled = false;
         btn.textContent = "지금 생성하기";
+      }
+    }
+
+    async function startRemasterCurrentVersion() {
+      if (!currentVersionId || quoteGenerating) return;
+      const ok = window.confirm(
+        "현재 버전의 멜로디·구조를 유지하면서 ACE-Step XL-SFT 50스텝 + 24-bit 스튜디오 마스터로 리마스터할까요?\n(약 30~60초 소요됩니다)"
+      );
+      if (!ok) return;
+      setQuoteLoading(true, true, 1, "✨ XL-SFT 최고품질 리마스터링 중...");
+      try {
+        const started = await api(`/api/versions/${encodeURIComponent(currentVersionId)}/remaster`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ quality_mode: "ultra", audio_cover_strength: 0.72 }),
+        });
+        if (started.stage_ko) updateQuoteServerStage(started.stage_ko);
+        const job = await pollAsyncTask(started.task_id, {
+          isBgm: true,
+          count: 1,
+          title: "✨ XL-SFT 최고품질 리마스터링 중...",
+        });
+        setQuoteLoading(false);
+        cancelQuote();
+        await handleFinishedJobResult(job);
+      } catch (err) {
+        showToast("리마스터 실패: " + err.message, true);
+      } finally {
+        setQuoteLoading(false);
+      }
+    }
+
+    async function startRepaintCurrentSelection() {
+      if (!currentVersionId || !waveData || quoteGenerating) return;
+      const sSec = Math.max(0, parseFloat(document.getElementById("trimStartMs").value || "0") / 1000);
+      const eSec = Math.min(
+        (waveData.duration_ms || 0) / 1000,
+        parseFloat(document.getElementById("trimEndMs").value || waveData.duration_ms) / 1000
+      );
+      if (eSec - sSec < 0.5) {
+        showToast("파형에서 0.5초 이상 구간을 선택한 뒤 리페인트를 눌러주세요.", true);
+        return;
+      }
+      const promptNote = window.prompt(
+        `선택한 ${sSec.toFixed(1)}s ~ ${eSec.toFixed(1)}s 구간만 자연스럽게 재작곡합니다.\n원하는 분위기/악기 지시가 있다면 입력하세요 (비우면 기존 프롬프트 유지):`,
+        ""
+      );
+      if (promptNote === null) return;
+      const titleTxt = `🎨 ${sSec.toFixed(1)}s~${eSec.toFixed(1)}s 구간 리페인트 중...`;
+      setQuoteLoading(true, true, 1, titleTxt);
+      try {
+        const started = await api(`/api/versions/${encodeURIComponent(currentVersionId)}/repaint`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            start_sec: Number(sSec.toFixed(2)),
+            end_sec: Number(eSec.toFixed(2)),
+            prompt_override: promptNote.trim() || null,
+            quality_mode: "ultra",
+          }),
+        });
+        if (started.stage_ko) updateQuoteServerStage(started.stage_ko);
+        const job = await pollAsyncTask(started.task_id, {
+          isBgm: true,
+          count: 1,
+          title: titleTxt,
+        });
+        setQuoteLoading(false);
+        cancelQuote();
+        await handleFinishedJobResult(job);
+      } catch (err) {
+        showToast("구간 리페인트 실패: " + err.message, true);
+      } finally {
+        setQuoteLoading(false);
+      }
+    }
+
+    async function cleanupRejectedDrafts() {
+      const ok = window.confirm(
+        "현재 프로젝트에서 '반려(거절)' 상태인 초안 오디오들을 모두 삭제해 저장 공간을 정리할까요?\n(승인된 버전과 기준 앵커는 보호됩니다)"
+      );
+      if (!ok) return;
+      try {
+        const res = await api("/api/cleanup/rejected", { method: "DELETE" });
+        const freedMb = ((res.freed_bytes || 0) / (1024 * 1024)).toFixed(2);
+        if (res.deleted_count > 0) {
+          showToast(`거절 초안 ${res.deleted_count}개 정리 완료 (${freedMb} MB 확보)`);
+          await refreshState();
+        } else {
+          showToast("정리할 반려(거절) 초안이 없습니다.");
+        }
+      } catch (err) {
+        showToast("초안 정리 실패: " + err.message, true);
+      }
+    }
+
+    async function downloadApprovedBundle() {
+      try {
+        const resp = await fetch("/api/export/bundle.zip", { headers: projectHeaders() });
+        if (!resp.ok) {
+          let detail = `다운로드 실패 (${resp.status})`;
+          try {
+            const j = await resp.json();
+            if (j && j.detail) detail = j.detail;
+          } catch {}
+          throw new Error(detail);
+        }
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        const cd = resp.headers.get("Content-Disposition") || "";
+        const m = cd.match(/filename="([^"]+)"/);
+        a.href = url;
+        a.download = m ? m[1] : "cuecraft_approved_audio.zip";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        const cnt = resp.headers.get("X-SoundForge-Approved-Count") || "";
+        showToast(`승인된 오디오 ${cnt ? cnt + "개 " : ""}ZIP 패키지 다운로드 시작!`);
+      } catch (err) {
+        showToast(err.message, true);
       }
     }
 
@@ -5420,6 +5696,7 @@
             use_loudnorm: document.getElementById("useLoudnorm").checked,
             true_peak_limit_dbtp: document.getElementById("useTruePeakLimit").checked ? -1.0 : null,
             highpass_hz: eq.hp > 0 ? eq.hp : null,
+            mono_below_hz: document.getElementById("monoBelowCheck").checked ? 90.0 : null,
             lowpass_hz: eq.lp > 0 ? eq.lp : null,
             eq_low_db: Math.abs(eq.low) > 0.01 ? eq.low : null,
             eq_mid_db: Math.abs(eq.mid) > 0.01 ? eq.mid : null,
@@ -6044,7 +6321,7 @@
     onEqChange(false);
     renderCompPresets();
     onCompChange(false);
-    refreshState();
+    refreshState().then(() => resumePendingAsyncTaskIfAny());
   </script>
 </body>
 </html>

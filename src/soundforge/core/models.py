@@ -145,6 +145,7 @@ class ProcessOptions(BaseModel):
     comp_release_ms: float = 120.0
     comp_makeup_db: float = 0.0
     deharsh_amount: float | None = None
+    mono_below_hz: float | None = None
     room_size: float | None = None
     room_mix: float | None = None
     preset_id: str | None = None

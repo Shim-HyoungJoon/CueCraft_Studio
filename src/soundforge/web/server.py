@@ -15,6 +15,8 @@ import os
 import re
 import tempfile
 import threading
+import time
+import uuid
 from collections.abc import Callable
 from contextvars import ContextVar
 from decimal import Decimal
@@ -32,8 +34,10 @@ from soundforge.core.generation import PromptGuardrailError
 from soundforge.core.models import ArtStyle, ProcessOptions, TargetPlatform
 from soundforge.core.presets import BUILTIN_PRESETS
 from soundforge.core.qa import decode_audio_samples, probe_audio_metadata
+from soundforge.core.recommender import infer_modality_from_prompt
 from soundforge.core.service import SoundForgeService
 from soundforge.core.storage import BudgetExceededError, IdempotencyConflictError
+from soundforge.core.translator import translate_sound_prompts_batch
 from soundforge.providers.base import CommercialPolicyError
 from soundforge.providers.worker_client import WORKER_MODEL_CATALOG
 from soundforge.web.projects import ProjectRegistry
@@ -82,6 +86,8 @@ class SmartEstimateRequest(BaseModel):
     oversample_factor: int | None = Field(default=None, ge=1, le=3)
     allow_paid_oversample: bool | None = None
     quality_mode: Literal["ultra", "high", "fast"] | None = None
+    reference_version_id: str | None = None
+    use_pinned_anchor: bool = False
 
 
 class BatchEstimateItemRequest(BaseModel):
@@ -99,7 +105,7 @@ class EstimateSfxRequest(BaseModel):
     prompt: str = Field(..., min_length=1)
     set_slug: str | None = None
     count: int = Field(default=3, ge=1, le=10)
-    duration_sec: float = Field(default=1.5, gt=0.0, le=22.0)
+    duration_sec: float = Field(default=1.5, gt=0.0, le=47.0)
     preset_id: str | None = None
     provider_override: str | None = None
     export_subdir: str | None = None
@@ -127,6 +133,26 @@ class EstimateBgmRequest(BaseModel):
     quality_mode: Literal["ultra", "high", "fast"] = "ultra"
     oversample_factor: int = Field(default=1, ge=1, le=3)
     allow_paid_oversample: bool = False
+    task_type: Literal["text2music", "cover", "repaint"] = "text2music"
+    reference_version_id: str | None = None
+    use_pinned_anchor: bool = False
+    source_version_id: str | None = None
+    audio_cover_strength: float = Field(default=0.72, ge=0.15, le=1.0)
+    repainting_start_sec: float | None = Field(default=None, ge=0.0)
+    repainting_end_sec: float | None = Field(default=None, gt=0.0)
+
+
+class RemasterVersionRequest(BaseModel):
+    quality_mode: Literal["ultra", "high", "fast"] = "ultra"
+    audio_cover_strength: float = Field(default=0.72, ge=0.15, le=1.0)
+    prompt_override: str | None = None
+
+
+class RepaintVersionRequest(BaseModel):
+    start_sec: float = Field(..., ge=0.0)
+    end_sec: float = Field(..., gt=0.0)
+    prompt_override: str | None = None
+    quality_mode: Literal["ultra", "high", "fast"] = "ultra"
 
 
 class UpdateWorkerConfigRequest(BaseModel):
@@ -148,6 +174,7 @@ class ProcessVersionRequest(BaseModel):
     use_loudnorm: bool = False
     true_peak_limit_dbtp: float | None = None
     highpass_hz: float | None = None
+    mono_below_hz: float | None = None
     lowpass_hz: float | None = None
     eq_low_db: float | None = None
     eq_mid_db: float | None = None
@@ -622,6 +649,104 @@ def create_web_app(
     def _svc() -> SoundForgeService:
         return SoundForgeService.open(current_project_root.get() or project_root)
 
+    # ---- Async Background Job Queue (Non-blocking Generation & Real-Time Progress) ----
+    _async_tasks: dict[str, dict[str, Any]] = {}
+    _async_lock = threading.Lock()
+
+    def _prune_async_tasks() -> None:
+        now = time.time()
+        expired = [
+            tid
+            for tid, info in _async_tasks.items()
+            if info.get("status") != "running" and (now - float(info.get("updated_ts", now))) > 3600
+        ]
+        for tid in expired:
+            _async_tasks.pop(tid, None)
+        if len(_async_tasks) > 200:
+            oldest = sorted(
+                (
+                    (float(info.get("updated_ts", 0.0)), tid)
+                    for tid, info in _async_tasks.items()
+                    if info.get("status") != "running"
+                )
+            )
+            for _, tid in oldest[: max(0, len(_async_tasks) - 200)]:
+                _async_tasks.pop(tid, None)
+
+    def _start_async_task(
+        *,
+        kind: str,
+        initial_stage: str,
+        project_dir: Path,
+        owner_user: str | None,
+        runner: Callable[[SoundForgeService, Callable[[str, int, int], None]], Any],
+    ) -> dict[str, Any]:
+        task_id = f"tsk_{uuid.uuid4().hex[:12]}"
+        now = time.time()
+        record: dict[str, Any] = {
+            "task_id": task_id,
+            "kind": kind,
+            "status": "running",
+            "stage_ko": initial_stage,
+            "done": 0,
+            "total": 1,
+            "job": None,
+            "error": None,
+            "owner_user": owner_user,
+            "created_ts": now,
+            "updated_ts": now,
+        }
+        with _async_lock:
+            _prune_async_tasks()
+            _async_tasks[task_id] = record
+
+        def _on_progress(stage_ko: str, done: int, total: int) -> None:
+            with _async_lock:
+                entry = _async_tasks.get(task_id)
+                if entry is not None:
+                    entry["stage_ko"] = stage_ko
+                    entry["done"] = int(done)
+                    entry["total"] = max(1, int(total))
+                    entry["updated_ts"] = time.time()
+
+        def _worker_thread() -> None:
+            try:
+                bg_svc = SoundForgeService.open(project_dir)
+                job = runner(bg_svc, _on_progress)
+                job_dict = job.model_dump(mode="json") if hasattr(job, "model_dump") else job
+                if on_state_mutated is not None:
+                    try:
+                        on_state_mutated()
+                    except Exception:
+                        pass
+                with _async_lock:
+                    entry = _async_tasks.get(task_id)
+                    if entry is not None:
+                        entry["status"] = "succeeded"
+                        entry["stage_ko"] = "생성 및 스튜디오 마스터링 완료!"
+                        entry["done"] = entry.get("total", 1)
+                        entry["job"] = job_dict
+                        entry["updated_ts"] = time.time()
+            except Exception as exc:
+                with _async_lock:
+                    entry = _async_tasks.get(task_id)
+                    if entry is not None:
+                        entry["status"] = "failed"
+                        entry["stage_ko"] = "생성 중 오류가 발생했습니다."
+                        entry["error"] = str(exc)
+                        entry["updated_ts"] = time.time()
+
+        t = threading.Thread(target=_worker_thread, daemon=True, name=f"sf-job-{task_id}")
+        t.start()
+        return {
+            "task_id": task_id,
+            "kind": kind,
+            "status": "running",
+            "stage_ko": initial_stage,
+            "done": 0,
+            "total": 1,
+        }
+
     @web_app.get("/api/healthz")
     def healthz() -> dict[str, Any]:
         return {
@@ -822,7 +947,12 @@ def create_web_app(
             "sfx_providers": [
                 {
                     "key": "stable_audio_open_small",
-                    "label": "Stable Audio Open Small (AI SFX · 상업 안전)",
+                    "label": "Stable Audio Open Small (빠른 AI SFX · 최대 11초 · 상업 안전)",
+                    "commercial_cleared": True,
+                },
+                {
+                    "key": "stable_audio_open_1_0",
+                    "label": "Stable Audio Open 1.0 (고품질 SFX·환경음 · 최대 47초 · 상업 안전)",
                     "commercial_cleared": True,
                 },
             ],
@@ -889,6 +1019,8 @@ def create_web_app(
                 oversample_factor=req.oversample_factor,
                 allow_paid_oversample=allow_os,
                 quality_mode=req.quality_mode,
+                reference_version_id=req.reference_version_id,
+                use_pinned_anchor=req.use_pinned_anchor,
                 http_client=worker_http_client,
             )
         except (
@@ -903,6 +1035,23 @@ def create_web_app(
     @web_app.post("/api/batch-estimate")
     def batch_estimate(req: BatchEstimateRequest) -> dict[str, Any]:
         svc = _svc()
+        # Pre-translate all Korean batch prompts in a single Gemini JSON request
+        # so each subsequent smart_estimate() hits memory/disk cache with 0 extra LLM calls.
+        pre_batch_inputs = [
+            (
+                item.prompt.strip(),
+                item.modality_override or infer_modality_from_prompt(item.prompt.strip()),
+                item.modality_override,
+            )
+            for item in req.items
+            if item.prompt.strip()
+        ]
+        if len(pre_batch_inputs) >= 2:
+            try:
+                translate_sound_prompts_batch(pre_batch_inputs)
+            except Exception:
+                pass
+
         results: list[dict[str, Any]] = []
         valid_count = 0
         total_candidates = 0
@@ -1034,6 +1183,13 @@ def create_web_app(
                 quality_mode=req.quality_mode,
                 oversample_factor=req.oversample_factor,
                 allow_paid_oversample=req.allow_paid_oversample,
+                task_type=req.task_type,
+                reference_version_id=req.reference_version_id,
+                use_pinned_anchor=req.use_pinned_anchor,
+                source_version_id=req.source_version_id,
+                audio_cover_strength=req.audio_cover_strength,
+                repainting_start_sec=req.repainting_start_sec,
+                repainting_end_sec=req.repainting_end_sec,
                 http_client=worker_http_client,
             )
         except (
@@ -1065,6 +1221,132 @@ def create_web_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except ConnectionError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    @web_app.post("/api/jobs/sfx/start")
+    def start_sfx_job_async(req: ExecuteSfxRequest) -> dict[str, Any]:
+        svc = _svc()
+        try:
+            svc.store.get_quote(req.quote_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        proj_dir = current_project_root.get() or project_root
+        owner = current_username.get()
+        return _start_async_task(
+            kind="sfx",
+            initial_stage="AI SFX 생성 준비 중...",
+            project_dir=proj_dir,
+            owner_user=owner,
+            runner=lambda bg_svc, cb: bg_svc.generate_sfx(
+                quote_id=req.quote_id,
+                request_key=req.request_key,
+                seed_base=req.seed_base,
+                http_client=worker_http_client,
+                progress_callback=cb,
+            ),
+        )
+
+    @web_app.post("/api/jobs/bgm/start")
+    def start_bgm_job_async(req: ExecuteSfxRequest) -> dict[str, Any]:
+        svc = _svc()
+        try:
+            svc.store.get_quote(req.quote_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        proj_dir = current_project_root.get() or project_root
+        owner = current_username.get()
+        return _start_async_task(
+            kind="bgm",
+            initial_stage="GPU 워커 준비 및 ACE-Step 1.5 모델 초기화 중...",
+            project_dir=proj_dir,
+            owner_user=owner,
+            runner=lambda bg_svc, cb: bg_svc.generate_bgm(
+                quote_id=req.quote_id,
+                request_key=req.request_key,
+                seed_base=req.seed_base,
+                http_client=worker_http_client,
+                progress_callback=cb,
+            ),
+        )
+
+    @web_app.post("/api/versions/{version_id:path}/remaster")
+    def start_remaster_version_async(
+        version_id: str, req: RemasterVersionRequest
+    ) -> dict[str, Any]:
+        svc = _svc()
+        try:
+            svc.store.get_version(version_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        proj_dir = current_project_root.get() or project_root
+        owner = current_username.get()
+        return _start_async_task(
+            kind="remaster",
+            initial_stage="XL-SFT 최고품질 리마스터링 준비 중...",
+            project_dir=proj_dir,
+            owner_user=owner,
+            runner=lambda bg_svc, cb: bg_svc.remaster_bgm_version(
+                version_id,
+                quality_mode=req.quality_mode,
+                audio_cover_strength=req.audio_cover_strength,
+                prompt_override=req.prompt_override,
+                http_client=worker_http_client,
+                progress_callback=cb,
+            ),
+        )
+
+    @web_app.post("/api/versions/{version_id:path}/repaint")
+    def start_repaint_version_async(
+        version_id: str, req: RepaintVersionRequest
+    ) -> dict[str, Any]:
+        if req.end_sec <= req.start_sec or (req.end_sec - req.start_sec) < 0.5:
+            raise HTTPException(
+                status_code=400,
+                detail="리페인트 구간은 최소 0.5초 이상이어야 합니다.",
+            )
+        svc = _svc()
+        try:
+            svc.store.get_version(version_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        proj_dir = current_project_root.get() or project_root
+        owner = current_username.get()
+        return _start_async_task(
+            kind="repaint",
+            initial_stage=(
+                f"{req.start_sec:.1f}s~{req.end_sec:.1f}s 선택 구간 리페인트 준비 중..."
+            ),
+            project_dir=proj_dir,
+            owner_user=owner,
+            runner=lambda bg_svc, cb: bg_svc.repaint_bgm_section(
+                version_id,
+                start_sec=req.start_sec,
+                end_sec=req.end_sec,
+                prompt_override=req.prompt_override,
+                quality_mode=req.quality_mode,
+                http_client=worker_http_client,
+                progress_callback=cb,
+            ),
+        )
+
+    @web_app.get("/api/jobs/tasks/{task_id}")
+    def get_async_task_status(task_id: str) -> dict[str, Any]:
+        owner = current_username.get()
+        with _async_lock:
+            entry = _async_tasks.get(task_id)
+            if entry is None:
+                raise HTTPException(status_code=404, detail="작업을 찾을 수 없습니다.")
+            if is_multi_user and entry.get("owner_user") != owner:
+                raise HTTPException(status_code=404, detail="작업을 찾을 수 없습니다.")
+            return {
+                "task_id": entry["task_id"],
+                "kind": entry["kind"],
+                "status": entry["status"],
+                "stage_ko": entry["stage_ko"],
+                "done": entry["done"],
+                "total": entry["total"],
+                "job": entry["job"],
+                "error": entry["error"],
+            }
 
     @web_app.put("/api/worker-config")
     def update_worker_config(req: UpdateWorkerConfigRequest) -> dict[str, Any]:
@@ -1110,12 +1392,19 @@ def create_web_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @web_app.get("/api/versions/{version_id:path}/audio")
-    def stream_version_audio(version_id: str) -> FileResponse:
+    def stream_version_audio(version_id: str, request: Request) -> Response:
         svc = _svc()
         try:
             ver = svc.store.get_version(version_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        etag = f'"{ver.sha256}"'
+        cache_headers = {
+            "ETag": etag,
+            "Cache-Control": "private, max-age=86400, immutable",
+        }
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=cache_headers)
         audio_path = (svc.paths.agent_dir / ver.rel_path).resolve()
         if not audio_path.is_file():
             raise HTTPException(status_code=404, detail="Audio file missing in workspace.")
@@ -1124,7 +1413,12 @@ def create_web_app(
             media = "audio/ogg"
         elif audio_path.suffix.lower() == ".mp3":
             media = "audio/mpeg"
-        return FileResponse(audio_path, media_type=media, filename=audio_path.name)
+        return FileResponse(
+            audio_path,
+            media_type=media,
+            filename=audio_path.name,
+            headers=cache_headers,
+        )
 
     @web_app.get("/api/versions/{version_id:path}/download")
     def download_version_audio(version_id: str) -> FileResponse:
@@ -1150,16 +1444,24 @@ def create_web_app(
         )
 
     @web_app.get("/api/versions/{version_id:path}/waveform")
-    def get_waveform(version_id: str, buckets: int = 360) -> dict[str, Any]:
+    def get_waveform(version_id: str, request: Request, buckets: int = 360) -> Response:
         svc = _svc()
         try:
             ver = svc.store.get_version(version_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        etag = f'"wf-{ver.sha256}-{buckets}"'
+        cache_headers = {
+            "ETag": etag,
+            "Cache-Control": "private, max-age=86400, immutable",
+        }
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=cache_headers)
         audio_path = (svc.paths.agent_dir / ver.rel_path).resolve()
         if not audio_path.is_file():
             raise HTTPException(status_code=404, detail="Audio file missing in workspace.")
-        return _compute_waveform_peaks(audio_path, buckets=buckets)
+        data = _compute_waveform_peaks(audio_path, buckets=buckets)
+        return JSONResponse(content=data, headers=cache_headers)
 
     @web_app.get("/api/versions/{version_id:path}/spectrogram")
     def get_spectrogram(version_id: str) -> FileResponse:
@@ -1188,6 +1490,7 @@ def create_web_app(
                     use_loudnorm=req.use_loudnorm,
                     true_peak_limit_dbtp=req.true_peak_limit_dbtp,
                     highpass_hz=req.highpass_hz,
+                    mono_below_hz=req.mono_below_hz,
                     lowpass_hz=req.lowpass_hz,
                     eq_low_db=req.eq_low_db,
                     eq_mid_db=req.eq_mid_db,
@@ -1265,6 +1568,31 @@ def create_web_app(
             return _svc().delete_set(set_slug)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @web_app.delete("/api/cleanup/rejected")
+    def cleanup_rejected() -> dict[str, Any]:
+        return _svc().cleanup_rejected_versions()
+
+    @web_app.get("/api/export/bundle.zip")
+    def download_approved_bundle() -> Response:
+        svc = _svc()
+        zip_bytes, approved_count, _paths = svc.build_approved_zip_bundle()
+        if approved_count == 0:
+            raise HTTPException(
+                status_code=400,
+                detail="승인된 오디오 버전이 없습니다. 먼저 원하는 버전을 '승인'해주세요.",
+            )
+        bible = svc.get_audio_bible()
+        safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", bible.project_name.strip().lower()).strip("_")
+        fname = f"{safe_slug or 'cuecraft'}_approved_audio.zip"
+        return Response(
+            content=zip_bytes,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{fname}"',
+                "X-SoundForge-Approved-Count": str(approved_count),
+            },
+        )
 
     @web_app.get("/api/preferences")
     def get_preferences() -> dict[str, Any]:
