@@ -139,6 +139,12 @@ class ProcessOptions(BaseModel):
     eq_low_hz: float = 120.0
     eq_mid_hz: float = 1200.0
     eq_high_hz: float = 4800.0
+    comp_threshold_db: float | None = None
+    comp_ratio: float | None = None
+    comp_attack_ms: float = 10.0
+    comp_release_ms: float = 120.0
+    comp_makeup_db: float = 0.0
+    deharsh_amount: float | None = None
     room_size: float | None = None
     room_mix: float | None = None
     preset_id: str | None = None

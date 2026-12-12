@@ -150,6 +150,12 @@ class ProcessVersionRequest(BaseModel):
     eq_low_hz: float = 120.0
     eq_mid_hz: float = 1200.0
     eq_high_hz: float = 4800.0
+    comp_threshold_db: float | None = None
+    comp_ratio: float | None = None
+    comp_attack_ms: float = 10.0
+    comp_release_ms: float = 120.0
+    comp_makeup_db: float = 0.0
+    deharsh_amount: float | None = None
     room_size: float | None = None
     room_mix: float | None = None
     preset_id: str | None = None
@@ -1172,6 +1178,12 @@ def create_web_app(
                     eq_low_hz=req.eq_low_hz,
                     eq_mid_hz=req.eq_mid_hz,
                     eq_high_hz=req.eq_high_hz,
+                    comp_threshold_db=req.comp_threshold_db,
+                    comp_ratio=req.comp_ratio,
+                    comp_attack_ms=req.comp_attack_ms,
+                    comp_release_ms=req.comp_release_ms,
+                    comp_makeup_db=req.comp_makeup_db,
+                    deharsh_amount=req.deharsh_amount,
                     room_size=req.room_size,
                     room_mix=req.room_mix,
                     preset_id=req.preset_id,

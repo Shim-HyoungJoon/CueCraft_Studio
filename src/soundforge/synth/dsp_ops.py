@@ -417,10 +417,14 @@ def rms_compress(
     attack_ms: float = 10.0,
     release_ms: float = 120.0,
     makeup_db: float = 0.0,
+    knee_db: float = 6.0,
 ) -> np.ndarray:
-    """Stereo-linked RMS dynamic range compressor."""
+    """Stereo-linked soft-knee RMS dynamic range compressor."""
     arr = ensure_stereo(audio)
-    if arr.shape[0] == 0 or ratio <= 1.0:
+    r_eff = max(1.0, float(ratio))
+    if arr.shape[0] == 0 or r_eff <= 1.001:
+        if abs(float(makeup_db)) > 1e-4:
+            return arr * (10.0 ** (float(makeup_db) / 20.0))
         return arr
 
     # 10ms RMS power window via boxcar filter
@@ -430,10 +434,71 @@ def rms_compress(
     env = _smooth_envelope(rms, sr, attack_ms=attack_ms, release_ms=release_ms)
     env_db = 20.0 * np.log10(np.maximum(env, 1e-12))
 
-    over_db = np.maximum(0.0, env_db - float(threshold_db))
-    gain_reduction_db = over_db * (1.0 - 1.0 / float(ratio))
+    t_db = float(threshold_db)
+    w_db = max(0.0, float(knee_db))
+    slope = 1.0 - (1.0 / r_eff)
+    if w_db > 1e-6:
+        half_w = 0.5 * w_db
+        delta = env_db - t_db
+        in_knee = (delta > -half_w) & (delta < half_w)
+        above = delta >= half_w
+        gain_reduction_db = np.zeros_like(env_db)
+        gain_reduction_db[in_knee] = slope * ((delta[in_knee] + half_w) ** 2) / (2.0 * w_db)
+        gain_reduction_db[above] = slope * delta[above]
+    else:
+        gain_reduction_db = np.maximum(0.0, env_db - t_db) * slope
+
     gain_lin = 10.0 ** ((float(makeup_db) - gain_reduction_db) / 20.0)
     return arr * gain_lin[:, None]
+
+
+def deharsh_highband(
+    audio: np.ndarray,
+    sr: int,
+    *,
+    amount: float = 0.5,
+    low_hz: float = 2800.0,
+    high_hz: float = 9500.0,
+) -> np.ndarray:
+    """Dynamic high-band de-harsher / de-esser targeting 2.8k–9.5k piercing spikes.
+
+    Attenuates ONLY the harsh upper-mid/high presence band when sharp transients spike,
+    leaving low-end warmth, midrange body, and gentle passages completely untouched.
+    """
+    arr = ensure_stereo(audio)
+    amt = float(np.clip(amount, 0.0, 1.0))
+    if arr.shape[0] == 0 or amt < 1e-4 or sr < 8000:
+        return arr
+
+    hi_cut = min(float(high_hz), 0.45 * float(sr))
+    lo_cut = min(float(low_hz), hi_cut - 200.0)
+    if lo_cut <= 100.0 or hi_cut <= lo_cut + 100.0:
+        return arr
+
+    band_sig = butter_filter(arr, sr, "bandpass", lo_cut, high_hz=hi_cut, order=2)
+
+    # Fast 5ms RMS detector with crisp 3ms attack / 65ms release
+    win = max(1, int(round(0.005 * sr)))
+    power = 0.5 * (band_sig[:, 0] ** 2 + band_sig[:, 1] ** 2)
+    rms = np.sqrt(np.maximum(ndimage.uniform_filter1d(power, size=win, mode="nearest"), 1e-18))
+    env = _smooth_envelope(rms, sr, attack_ms=3.0, release_ms=65.0)
+    band_db = 20.0 * np.log10(np.maximum(env, 1e-12))
+
+    thresh_db = -14.0 - 20.0 * amt
+    ratio = 2.0 + 6.0 * amt
+    w_db = 6.0
+    half_w = 0.5 * w_db
+    slope = 1.0 - (1.0 / ratio)
+    delta = band_db - thresh_db
+    in_knee = (delta > -half_w) & (delta < half_w)
+    above = delta >= half_w
+    gr_db = np.zeros_like(band_db)
+    gr_db[in_knee] = slope * ((delta[in_knee] + half_w) ** 2) / (2.0 * w_db)
+    gr_db[above] = slope * delta[above]
+    gr_db = np.minimum(gr_db, 12.0 * amt)
+
+    band_gain = 10.0 ** (-gr_db / 20.0)
+    return arr - band_sig * (1.0 - band_gain)[:, None]
 
 
 def envelope_duck(

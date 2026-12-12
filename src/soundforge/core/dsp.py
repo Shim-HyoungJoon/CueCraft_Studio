@@ -19,7 +19,14 @@ import soundfile as sf
 from soundforge.core.models import ProcessOptions
 from soundforge.core.presets import AudioPreset
 from soundforge.core.qa import decode_audio_samples, measure_lufs_optional, probe_audio_metadata
-from soundforge.synth.dsp_ops import apply_3band_eq, butter_filter, room_reverb, true_peak_limit
+from soundforge.synth.dsp_ops import (
+    apply_3band_eq,
+    butter_filter,
+    deharsh_highband,
+    rms_compress,
+    room_reverb,
+    true_peak_limit,
+)
 
 
 class DSPProcessingError(RuntimeError):
@@ -247,6 +254,12 @@ def process_audio_file(
         val is not None and abs(float(val)) >= 1e-4
         for val in (options.eq_low_db, options.eq_mid_db, options.eq_high_db)
     )
+    has_compressor = bool(
+        options.comp_ratio is not None and float(options.comp_ratio) > 1.001
+    )
+    has_deharsh = bool(
+        options.deharsh_amount is not None and float(options.deharsh_amount) > 1e-4
+    )
     needs_two_pass = bool(
         options.attenuate_peak_to_preset
         or options.loop_crossfade_ms is not None
@@ -256,6 +269,8 @@ def process_audio_file(
         or options.highpass_hz is not None
         or options.lowpass_hz is not None
         or has_eq_bands
+        or has_compressor
+        or has_deharsh
         or (options.room_mix is not None and options.room_mix > 0.0)
     )
 
@@ -293,6 +308,28 @@ def process_audio_file(
                 )
             if options.lowpass_hz is not None and options.lowpass_hz > 0:
                 samples = butter_filter(samples, sr, "lowpass", options.lowpass_hz, order=2)
+            # 0b) Dynamic high-band de-harsher (2.8k-9.5k) & soft-knee RMS compressor
+            if has_deharsh:
+                dh_out = deharsh_highband(
+                    samples, sr, amount=float(options.deharsh_amount or 0.0)
+                )
+                samples = dh_out[:, :orig_channels] if orig_channels == 1 else dh_out
+            if has_compressor:
+                comp_out = rms_compress(
+                    samples,
+                    sr,
+                    threshold_db=(
+                        float(options.comp_threshold_db)
+                        if options.comp_threshold_db is not None
+                        else -18.0
+                    ),
+                    ratio=float(options.comp_ratio or 1.0),
+                    attack_ms=max(1.0, min(150.0, float(options.comp_attack_ms))),
+                    release_ms=max(20.0, min(1000.0, float(options.comp_release_ms))),
+                    makeup_db=max(-12.0, min(18.0, float(options.comp_makeup_db))),
+                    knee_db=6.0,
+                )
+                samples = comp_out[:, :orig_channels] if orig_channels == 1 else comp_out
             if options.room_mix is not None and options.room_mix > 0:
                 reverb_out = room_reverb(
                     samples,
@@ -396,6 +433,16 @@ def process_audio_file(
         "eq_low_db": options.eq_low_db if has_eq_bands else None,
         "eq_mid_db": options.eq_mid_db if has_eq_bands else None,
         "eq_high_db": options.eq_high_db if has_eq_bands else None,
+        "comp_threshold_db": (
+            (options.comp_threshold_db if options.comp_threshold_db is not None else -18.0)
+            if has_compressor
+            else None
+        ),
+        "comp_ratio": options.comp_ratio if has_compressor else None,
+        "comp_attack_ms": options.comp_attack_ms if has_compressor else None,
+        "comp_release_ms": options.comp_release_ms if has_compressor else None,
+        "comp_makeup_db": options.comp_makeup_db if has_compressor else None,
+        "deharsh_amount": options.deharsh_amount if has_deharsh else None,
         "room_size": options.room_size,
         "room_mix": options.room_mix,
         "lufs_gain_applied_db": lufs_gain_applied_db if options.target_lufs is not None else None,
