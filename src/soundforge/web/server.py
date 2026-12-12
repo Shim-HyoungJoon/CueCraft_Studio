@@ -80,6 +80,7 @@ class SmartEstimateRequest(BaseModel):
     bpm: int | None = Field(default=None, ge=40, le=240)
     loop_crossfade_ms: float | None = Field(default=None, ge=0.0, le=5000.0)
     oversample_factor: int | None = Field(default=None, ge=1, le=3)
+    allow_paid_oversample: bool | None = None
     quality_mode: Literal["ultra", "high", "fast"] | None = None
 
 
@@ -867,6 +868,13 @@ def create_web_app(
 
     @web_app.post("/api/smart-estimate")
     def smart_estimate(req: SmartEstimateRequest) -> dict[str, Any]:
+        # Dry-run quote screen: when the user explicitly selects Best-of-N (>1x) in Web UI,
+        # allow generating the quote preview so they can review total calls/cost before confirming.
+        allow_os = (
+            req.allow_paid_oversample
+            if req.allow_paid_oversample is not None
+            else bool(req.oversample_factor and req.oversample_factor > 1)
+        )
         try:
             return _svc().smart_estimate(
                 prompt=req.prompt,
@@ -879,6 +887,7 @@ def create_web_app(
                 bpm=req.bpm,
                 loop_crossfade_ms=req.loop_crossfade_ms,
                 oversample_factor=req.oversample_factor,
+                allow_paid_oversample=allow_os,
                 quality_mode=req.quality_mode,
                 http_client=worker_http_client,
             )

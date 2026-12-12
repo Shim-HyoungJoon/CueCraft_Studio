@@ -1085,6 +1085,7 @@ class SoundForgeService:
         bpm: int | None = None,
         loop_crossfade_ms: float | None = None,
         oversample_factor: int | None = None,
+        allow_paid_oversample: bool = False,
         quality_mode: Literal["ultra", "high", "fast"] | None = None,
         provider_instance: Any | None = None,
         http_client: Any | None = None,
@@ -1129,6 +1130,7 @@ class SoundForgeService:
                 provider_override=route["provider_key"],
                 quality_mode=route["quality_mode"] or "ultra",
                 oversample_factor=route["oversample_factor"],
+                allow_paid_oversample=allow_paid_oversample,
                 provider_instance=provider_instance,
                 http_client=http_client,
             )
@@ -1142,6 +1144,7 @@ class SoundForgeService:
                 preset_id=route["preset_id"],
                 provider_override=route["provider_key"],
                 oversample_factor=route["oversample_factor"],
+                allow_paid_oversample=allow_paid_oversample,
                 provider_instance=provider_instance,
                 http_client=http_client,
             )

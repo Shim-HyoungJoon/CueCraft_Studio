@@ -4682,6 +4682,7 @@
           bpm: bpmRaw ? parseInt(bpmRaw, 10) : null,
           loop_crossfade_ms: genMode === "bgm" && loopRaw > 0 ? loopRaw : null,
           oversample_factor: osRaw ? parseInt(osRaw, 10) : null,
+          allow_paid_oversample: osRaw ? parseInt(osRaw, 10) > 1 : false,
           quality_mode: bqEl ? bqEl.value : "ultra",
         };
         currentQuote = await api("/api/smart-estimate", {
@@ -4712,8 +4713,12 @@
         }
 
         document.getElementById("qModel").textContent = `${currentQuote.model_id} · ${currentQuote.license_id}`;
+        const costDetail =
+          (currentQuote.oversample_factor || 1) > 1
+            ? `${currentQuote.candidate_count}개 선별 · 내부 ${currentQuote.max_calls}회 생성`
+            : `${currentQuote.candidate_count}개`;
         document.getElementById("qCost").textContent =
-          `$${currentQuote.estimated_max_usd.toFixed(4)} (${currentQuote.candidate_count}개)`;
+          `$${currentQuote.estimated_max_usd.toFixed(4)} (${costDetail})`;
         document.getElementById("qPrompt").textContent = currentQuote.compiled_prompt;
         const negRow = document.getElementById("qNegRow");
         if (currentQuote.negative_prompt) {
