@@ -76,9 +76,26 @@ BUILTIN_PRESETS: dict[str, AudioPreset] = {
         default_subdir="SFX/UI",
         description="2D / UI interaction SFX (Stereo, 48kHz, 16-bit PCM WAV)",
     ),
+    "bgm_master_wav": AudioPreset(
+        preset_id="bgm_master_wav",
+        revision="1.0.0",
+        role="bgm",
+        channels=2,
+        sample_rate=48000,
+        bit_depth=24,
+        format="wav",
+        max_peak_dbfs=-1.0,
+        target_lufs=-14.0,
+        leading_silence_warn_ms=None,
+        preserve_unity_meta=True,
+        default_subdir="BGM",
+        description=(
+            "Studio Master BGM (Lossless Stereo, 48kHz, 24-bit PCM WAV, -14 LUFS, -1.0 dBTP)"
+        ),
+    ),
     "bgm_loop": AudioPreset(
         preset_id="bgm_loop",
-        revision="1.0.0",
+        revision="1.1.0",
         role="bgm",
         channels=2,
         sample_rate=48000,
@@ -89,7 +106,7 @@ BUILTIN_PRESETS: dict[str, AudioPreset] = {
         leading_silence_warn_ms=None,
         preserve_unity_meta=True,
         default_subdir="BGM",
-        description="Loopable BGM (Stereo, 48kHz OGG Vorbis, -14 LUFS target)",
+        description="Loopable BGM (Stereo, 48kHz High-Bitrate OGG Vorbis q9, -14 LUFS target)",
     ),
     "ambience_loop": AudioPreset(
         preset_id="ambience_loop",

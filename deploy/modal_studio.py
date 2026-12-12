@@ -24,7 +24,9 @@ Deploy once (3 commands):
 from __future__ import annotations
 
 import base64
+import dataclasses
 import gc
+import inspect
 import io
 import json
 import math
@@ -146,11 +148,54 @@ class CueCraftGpuWorker:
         self.sfx_model = None
         self.sfx_config = None
         self.ace_dit = None
+        self.ace_dit_cfg: str | None = None
+        self.ace_dit_failed: set[str] = set()
         self.ace_llm = None
         self.clap_model = None
         self.clap_processor = None
         if "k_diffusion" not in sys.modules:
             sys.modules["k_diffusion"] = types.ModuleType("k_diffusion")
+
+    @staticmethod
+    def _filter_kwargs(fn: Any, raw_kwargs: dict[str, Any]) -> dict[str, Any]:
+        if dataclasses.is_dataclass(fn):
+            allowed = {f.name for f in dataclasses.fields(fn)}
+            return {k: v for k, v in raw_kwargs.items() if k in allowed and v is not None}
+        try:
+            sig = inspect.signature(fn)
+        except (TypeError, ValueError):
+            return {k: v for k, v in raw_kwargs.items() if v is not None}
+        params = sig.parameters
+        if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+            return {k: v for k, v in raw_kwargs.items() if v is not None}
+        return {k: v for k, v in raw_kwargs.items() if k in params and v is not None}
+
+    @staticmethod
+    def _ensure_acestep_submodel(ckpt_dir: Path, model_name: str) -> None:
+        target_dir = ckpt_dir / model_name
+        if target_dir.is_dir() and any(target_dir.iterdir()):
+            return
+        try:
+            from acestep.model_downloader import download_submodel
+
+            download_submodel(model_name, ckpt_dir)
+            if target_dir.is_dir() and any(target_dir.iterdir()):
+                model_volume.commit()
+                return
+        except Exception:
+            pass
+        try:
+            from huggingface_hub import snapshot_download
+
+            target_dir.mkdir(parents=True, exist_ok=True)
+            snapshot_download(
+                repo_id=f"ACE-Step/{model_name}",
+                local_dir=str(target_dir),
+                token=os.environ.get("HF_TOKEN") or None,
+            )
+            model_volume.commit()
+        except Exception:
+            pass
 
     @modal.method()
     def generate_sfx(
@@ -169,6 +214,7 @@ class CueCraftGpuWorker:
 
         if self.ace_dit is not None or self.ace_llm is not None:
             self.ace_dit = None
+            self.ace_dit_cfg = None
             self.ace_llm = None
             gc.collect()
             torch.cuda.empty_cache()
@@ -231,12 +277,15 @@ class CueCraftGpuWorker:
     def generate_bgm(
         self,
         prompt: str,
-        duration_sec: float = 24.0,
+        duration_sec: float = 36.0,
         bpm: int | None = None,
         instrumental: bool = True,
         seed: int | None = None,
         lyrics: str = "",
+        negative_prompt: str | None = None,
+        quality_mode: str = "ultra",
     ) -> dict[str, Any]:
+        import numpy as np
         import soundfile as sf
         import torch
 
@@ -253,45 +302,98 @@ class CueCraftGpuWorker:
             torch.cuda.empty_cache()
 
         project_root = os.environ["ACESTEP_PROJECT_ROOT"]
-        ckpt_dir = os.environ["ACESTEP_CHECKPOINT_DIR"]
-        Path(ckpt_dir).mkdir(parents=True, exist_ok=True)
+        ckpt_dir = Path(os.environ["ACESTEP_CHECKPOINT_DIR"])
+        ckpt_dir.mkdir(parents=True, exist_ok=True)
+
+        eff_qmode = quality_mode if quality_mode in ("ultra", "high", "fast") else "ultra"
+        dit_chains = {
+            "ultra": ("acestep-v15-xl-sft", "acestep-v15-sft", "acestep-v15-turbo"),
+            "high": ("acestep-v15-sft", "acestep-v15-turbo"),
+            "fast": ("acestep-v15-xl-turbo", "acestep-v15-turbo"),
+        }
+        env_dit = os.environ.get("ACESTEP_DIT_CONFIG", "").strip()
+        dit_candidates = list(
+            dict.fromkeys(([env_dit] if env_dit else []) + list(dit_chains[eff_qmode]))
+        )
+
+        # Hot-swap DiT checkpoint cleanly when user switches between quality tiers
+        preferred_dit = next(
+            (c for c in dit_candidates if c not in self.ace_dit_failed), dit_candidates[-1]
+        )
+        if self.ace_dit is not None and self.ace_dit_cfg != preferred_dit:
+            del self.ace_dit
+            self.ace_dit = None
+            self.ace_dit_cfg = None
+            gc.collect()
+            torch.cuda.empty_cache()
 
         if self.ace_dit is None:
-            dit = AceStepHandler()
-            dit_res = dit.initialize_service(
-                project_root=project_root,
-                config_path="acestep-v15-turbo",
-                device="cuda",
-            )
-            dit_ok = (
-                bool(dit_res[1])
-                if isinstance(dit_res, tuple) and len(dit_res) >= 2
-                else bool(dit_res)
-            )
-            if not dit_ok:
-                dit_msg = (
-                    str(dit_res[0])
-                    if isinstance(dit_res, tuple) and len(dit_res) >= 1
-                    else str(dit_res)
+            last_dit_err = "unknown error"
+            for cand in dit_candidates:
+                if cand in self.ace_dit_failed and cand != dit_candidates[-1]:
+                    continue
+                self._ensure_acestep_submodel(ckpt_dir, cand)
+                dit = AceStepHandler()
+                init_kw = self._filter_kwargs(
+                    dit.initialize_service,
+                    {
+                        "project_root": project_root,
+                        "config_path": cand,
+                        "device": "cuda",
+                        "offload_to_cpu": True,
+                        "offload_dit_to_cpu": False,
+                    },
                 )
-                raise RuntimeError(f"ACE-Step DiT init failed: {dit_msg}")
-            self.ace_dit = dit
-            model_volume.commit()
+                try:
+                    dit_res = dit.initialize_service(**init_kw)
+                except Exception as exc:
+                    self.ace_dit_failed.add(cand)
+                    last_dit_err = f"{cand}: {exc}"
+                    continue
+                dit_ok = (
+                    bool(dit_res[1])
+                    if isinstance(dit_res, tuple) and len(dit_res) >= 2
+                    else bool(dit_res)
+                )
+                if dit_ok:
+                    self.ace_dit = dit
+                    self.ace_dit_cfg = cand
+                    model_volume.commit()
+                    break
+                self.ace_dit_failed.add(cand)
+                last_dit_err = (
+                    f"{cand}: {dit_res[0]}"
+                    if isinstance(dit_res, tuple) and len(dit_res) >= 1
+                    else f"{cand}: {dit_res}"
+                )
+            if self.ace_dit is None:
+                raise RuntimeError(f"ACE-Step DiT init failed ({eff_qmode}): {last_dit_err}")
 
         if self.ace_llm is None:
             lm_candidates = [
                 os.environ.get("ACESTEP_LM_MODEL", "").strip() or "acestep-5Hz-lm-1.7B",
+                "acestep-5Hz-lm-1.7B",
                 "acestep-5Hz-lm-0.6B",
             ]
             last_lm_msg = ""
-            for lm_name in dict.fromkeys(lm_candidates):
+            for lm_name in dict.fromkeys(c for c in lm_candidates if c):
+                self._ensure_acestep_submodel(ckpt_dir, lm_name)
                 llm = LLMHandler()
-                llm_res = llm.initialize(
-                    checkpoint_dir=ckpt_dir,
-                    lm_model_path=lm_name,
-                    backend="pt",
-                    device="cuda",
+                lm_kw = self._filter_kwargs(
+                    llm.initialize,
+                    {
+                        "checkpoint_dir": str(ckpt_dir),
+                        "lm_model_path": lm_name,
+                        "backend": "pt",
+                        "device": "cuda",
+                        "offload_to_cpu": True,
+                    },
                 )
+                try:
+                    llm_res = llm.initialize(**lm_kw)
+                except Exception as exc:
+                    last_lm_msg = f"{lm_name}: {exc}"
+                    continue
                 llm_ok = (
                     bool(llm_res[1])
                     if isinstance(llm_res, tuple) and len(llm_res) >= 2
@@ -309,17 +411,46 @@ class CueCraftGpuWorker:
             if self.ace_llm is None and last_lm_msg:
                 print(f"[ACE-Step] 5Hz LM unavailable, continuing DiT-only: {last_lm_msg}")
 
+        active_dit = self.ace_dit_cfg or "acestep-v15-turbo"
+        is_turbo = "turbo" in active_dit.lower()
+        steps = 8 if is_turbo else (50 if eff_qmode == "ultra" else 45)
+        cfg_scale = 1.0 if is_turbo else 7.0
+        lm_cfg = 2.5 if eff_qmode == "ultra" else (2.2 if eff_qmode == "high" else 2.0)
+        default_neg = (
+            "low quality, muddy mix, harsh distorted highs, digital artifacts, clipping, "
+            "mono, lo-fi hiss, muffled, thin tinny sound, vocals, singing, speech"
+        )
+        eff_neg = (negative_prompt or "").strip() or default_neg
+
         actual_seed = seed if seed is not None else random.randint(1, 2_000_000_000)
         dur = max(5.0, min(float(duration_sec), 300.0))
-        params = GenerationParams(
-            caption=prompt,
-            lyrics="[Instrumental]" if instrumental else (lyrics or "[Instrumental]"),
-            bpm=bpm,
-            duration=int(round(dur)),
-            seed=actual_seed,
-            thinking=self.ace_llm is not None,
-        )
-        gen_cfg = GenerationConfig(batch_size=1, audio_format="wav")
+        raw_params = {
+            "caption": prompt,
+            "lyrics": "[Instrumental]" if instrumental else (lyrics or "[Instrumental]"),
+            "bpm": bpm,
+            "duration": int(round(dur)),
+            "seed": actual_seed,
+            "inference_steps": steps,
+            "guidance_scale": cfg_scale,
+            "shift": 3.0,
+            "infer_method": "ode",
+            "thinking": self.ace_llm is not None,
+            "use_cot_caption": True,
+            "use_cot_metas": bpm is None,
+            "use_cot_language": not instrumental,
+            "lm_cfg_scale": lm_cfg,
+            "lm_negative_prompt": eff_neg,
+            "enable_normalization": True,
+            "normalization_db": -1.5,
+        }
+        params = GenerationParams(**self._filter_kwargs(GenerationParams, raw_params))
+        raw_cfg = {
+            "batch_size": 1,
+            "audio_format": "wav",
+            "use_random_seed": False,
+            "seeds": [actual_seed],
+        }
+        gen_cfg = GenerationConfig(**self._filter_kwargs(GenerationConfig, raw_cfg))
 
         with tempfile.TemporaryDirectory(prefix="modal_acestep_") as td:
             result = generate_music(
@@ -332,15 +463,30 @@ class CueCraftGpuWorker:
             if not getattr(result, "success", False) or not getattr(result, "audios", None):
                 raise RuntimeError(f"ACE-Step 1.5 failed: {getattr(result, 'error', 'unknown')}")
             audio_path = Path(result.audios[0]["path"])
-            wav_bytes = audio_path.read_bytes()
-            info = sf.info(str(audio_path))
+            samples, sr = sf.read(str(audio_path), dtype="float64", always_2d=True)
+            samples = np.nan_to_num(samples, nan=0.0, posinf=0.0, neginf=0.0)
+            if samples.shape[0] >= 64:
+                dc = np.mean(samples, axis=0, keepdims=True)
+                if float(np.max(np.abs(dc))) > 1e-4:
+                    samples = samples - dc
+            peak = float(np.max(np.abs(samples))) if samples.size > 0 else 0.0
+            ceiling = 10.0 ** (-1.0 / 20.0)
+            if peak > ceiling and peak > 1e-12:
+                samples = samples * (ceiling / peak)
+            samples = np.clip(samples, -0.995, 0.995)
+
+            buf = io.BytesIO()
+            sf.write(buf, samples, int(sr), format="WAV", subtype="PCM_24")
+            dur_ms = int(round((samples.shape[0] / float(sr)) * 1000.0)) if sr > 0 else 0
             torch.cuda.empty_cache()
             return {
-                "wav_bytes": wav_bytes,
+                "wav_bytes": buf.getvalue(),
                 "seed": actual_seed,
-                "duration_ms": int(round(info.duration * 1000.0)),
-                "model_id": "ace-step/ACE-Step-1.5",
+                "duration_ms": dur_ms,
+                "model_id": f"ace-step/ACE-Step-1.5 ({active_dit})",
                 "license_id": "MIT",
+                "dit_config": active_dit,
+                "quality_mode": eff_qmode,
                 "cost_usd": "0.0",
             }
 
@@ -479,11 +625,13 @@ def _build_modal_gpu_client(gpu_worker: Any) -> Any:
                 if request.method == "POST" and path == "/generate/bgm":
                     out = gpu_worker.generate_bgm.remote(
                         prompt=str(payload.get("prompt") or ""),
-                        duration_sec=float(payload.get("duration_sec") or 24.0),
+                        duration_sec=float(payload.get("duration_sec") or 36.0),
                         bpm=payload.get("bpm"),
                         instrumental=bool(payload.get("instrumental", True)),
                         seed=payload.get("seed"),
                         lyrics=str(payload.get("lyrics") or ""),
+                        negative_prompt=payload.get("negative_prompt"),
+                        quality_mode=str(payload.get("quality_mode") or "ultra"),
                     )
                     return httpx.Response(
                         200,
@@ -494,6 +642,8 @@ def _build_modal_gpu_client(gpu_worker: Any) -> Any:
                             "X-SoundForge-License-Id": str(out["license_id"]),
                             "X-SoundForge-Seed": str(out["seed"]),
                             "X-SoundForge-Duration-Ms": str(out["duration_ms"]),
+                            "X-SoundForge-Dit-Config": str(out.get("dit_config", "")),
+                            "X-SoundForge-Quality-Mode": str(out.get("quality_mode", "ultra")),
                             "X-SoundForge-Cost-Usd": str(out.get("cost_usd", "0.0")),
                         },
                         request=request,

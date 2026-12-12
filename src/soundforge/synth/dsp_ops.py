@@ -475,7 +475,14 @@ def deharsh_highband(
     if lo_cut <= 100.0 or hi_cut <= lo_cut + 100.0:
         return arr
 
-    band_sig = butter_filter(arr, sr, "bandpass", lo_cut, high_hz=hi_cut, order=2)
+    if arr.shape[0] > 64:
+        # Zero-phase Butterworth bandpass prevents crossover phase cancellation/comb-filtering
+        # when subtracting the dynamically attenuated upper-mid presence band from the full mix.
+        nyq = 0.5 * float(sr)
+        sos = signal.butter(2, [lo_cut / nyq, hi_cut / nyq], btype="bandpass", output="sos")
+        band_sig = signal.sosfiltfilt(sos, arr, axis=0)
+    else:
+        band_sig = butter_filter(arr, sr, "bandpass", lo_cut, high_hz=hi_cut, order=2)
 
     # Fast 5ms RMS detector with crisp 3ms attack / 65ms release
     win = max(1, int(round(0.005 * sr)))

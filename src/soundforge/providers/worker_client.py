@@ -211,11 +211,12 @@ class WorkerBgmProvider(BaseAudioProvider):
                 f"Requested BGM duration {duration_sec}s exceeds '{self.model_key}' range "
                 f"(2.0s <= duration <= {self._caps.max_duration_sec}s)."
             )
-        if count < 1 or count > 5:
-            raise ValueError("BGM candidate count must be between 1 and 5.")
+        if count < 1 or count > 6:
+            raise ValueError("BGM candidate count must be between 1 and 6.")
 
         warnings: list[str] = [
-            "ACE-Step 1.5 (MIT) runs best on NVIDIA GPU (8GB+ local or Modal L4 serverless)."
+            "ACE-Step 1.5 XL-SFT (MIT · 50스텝 · CFG 7.0 + 스튜디오 마스터링)로 "
+            "NVIDIA GPU(Modal L4 / 로컬 16GB+)에서 최고품질로 생성합니다."
         ]
         return QuoteResult(
             quote_id=f"qt_{uuid.uuid4().hex[:12]}",
@@ -246,6 +247,8 @@ class WorkerBgmProvider(BaseAudioProvider):
         instrumental: bool = True,
         seed: int | None = None,
         lyrics: str = "",
+        negative_prompt: str | None = None,
+        quality_mode: str = "ultra",
     ) -> GeneratedAudioArtifact:
         payload = {
             "model_key": self.model_key,
@@ -255,6 +258,8 @@ class WorkerBgmProvider(BaseAudioProvider):
             "instrumental": instrumental,
             "seed": seed,
             "lyrics": lyrics,
+            "negative_prompt": negative_prompt,
+            "quality_mode": quality_mode,
         }
         url = f"{self.worker_url}/generate/bgm"
 
@@ -292,5 +297,10 @@ class WorkerBgmProvider(BaseAudioProvider):
             actual_cost_usd=(
                 float(cost_hdr) if cost_hdr is not None else self.estimated_cost_per_call_usd
             ),
-            metadata={"worker_url": self.worker_url, "model_key": self.model_key},
+            metadata={
+                "worker_url": self.worker_url,
+                "model_key": self.model_key,
+                "quality_mode": resp.headers.get("X-SoundForge-Quality-Mode", quality_mode),
+                "dit_config": resp.headers.get("X-SoundForge-Dit-Config", ""),
+            },
         )

@@ -1702,11 +1702,19 @@
                 <select id="presetSelect" onchange="updateAutoModeBadge()"></select>
               </div>
               <div id="sfxRankRow">
-                <label class="field-label" for="oversampleSelect">취향 리랭킹</label>
+                <label class="field-label" for="oversampleSelect">취향·품질 리랭킹</label>
                 <select id="oversampleSelect">
                   <option value="" selected>자동</option>
                   <option value="1">1x 기본</option>
                   <option value="2">2x 품질·취향 상위 선별</option>
+                </select>
+              </div>
+              <div id="bgmQualityWrap">
+                <label class="field-label" for="bgmQualitySelect">BGM 음질 프리셋</label>
+                <select id="bgmQualitySelect" onchange="updateAutoModeBadge()">
+                  <option value="ultra" selected>최고품질 마스터 (XL-SFT · 50스텝 · CFG)</option>
+                  <option value="high">고품질 스튜디오 (SFT · 45스텝)</option>
+                  <option value="fast">빠른 초안 (XL-Turbo · 8스텝)</option>
                 </select>
               </div>
               <div id="bgmBpmWrap" style="display:none;">
@@ -1714,8 +1722,8 @@
                 <input id="bgmBpmInput" type="number" min="40" max="240" placeholder="자동" />
               </div>
               <div id="bgmLoopWrap" style="display:none;">
-                <label class="field-label" for="bgmLoopMsInput">루프 크로스페이드 (ms)</label>
-                <input id="bgmLoopMsInput" type="number" min="0" max="4000" step="100" value="1000" />
+                <label class="field-label" for="bgmLoopMsInput">루프 크로스페이드 (ms · 0=자연 엔딩)</label>
+                <input id="bgmLoopMsInput" type="number" min="0" max="4000" step="100" value="0" placeholder="0 (자연 엔딩)" />
               </div>
             </div>
 
@@ -3028,6 +3036,9 @@
       document.getElementById("presetSelect").value = "";
       document.getElementById("oversampleSelect").value = "";
       document.getElementById("bgmBpmInput").value = "";
+      document.getElementById("bgmLoopMsInput").value = "0";
+      const bq = document.getElementById("bgmQualitySelect");
+      if (bq) bq.value = "ultra";
       setGenMode("auto");
       document.getElementById("providerSelect").value = "";
       updateAutoModeBadge();
@@ -3281,7 +3292,7 @@
     function shortProviderLabel(p) {
       const map = {
         stable_audio_open_small: "Stable Audio Open Small (AI SFX)",
-        ace_step_1_5: "ACE-Step 1.5 (AI BGM)",
+        ace_step_1_5: "ACE-Step 1.5 XL-SFT (최고품질 AI BGM)",
       };
       return map[p.key] || p.label;
     }
@@ -3312,7 +3323,9 @@
       document.getElementById("tabBgm").classList.toggle("active", mode === "bgm");
       document.getElementById("bgmBpmWrap").style.display = mode === "bgm" ? "block" : "none";
       document.getElementById("bgmLoopWrap").style.display = mode === "bgm" ? "block" : "none";
-      document.getElementById("sfxRankRow").style.display = mode === "bgm" ? "none" : "block";
+      const bqWrap = document.getElementById("bgmQualityWrap");
+      if (bqWrap) bqWrap.style.display = mode === "sfx" ? "none" : "block";
+      document.getElementById("sfxRankRow").style.display = "block";
 
       const promptEl = document.getElementById("promptInput");
       if (mode === "bgm") {
@@ -4630,11 +4643,13 @@
         const sec = Math.floor((Date.now() - startedAt) / 1000);
         if (timerEl) timerEl.textContent = `경과 시간 ${formatElapsed(sec)}`;
         if (subEl) {
-          if (sec >= 18) {
-            subEl.textContent = "고품질 오디오 렌더링 및 자동 QA 검수를 마무리하는 중입니다...";
+          if (sec >= 35) {
+            subEl.textContent = isBgm
+              ? "2-pass LUFS 마스터링·디하셔·True-Peak 리미터(-1.0 dBTP) 마무리 중입니다..."
+              : "고품질 오디오 렌더링 및 자동 QA 검수를 마무리하는 중입니다...";
           } else if (sec >= 5) {
             subEl.textContent = isBgm
-              ? "ACE-Step 1.5가 멜로디와 루프를 생성하는 중입니다... (최초 기동 시 20~40초 소요)"
+              ? "ACE-Step 1.5 XL-SFT가 고해상도 50스텝으로 작곡·편곡 중입니다... (40~80초 소요)"
               : "Stable Audio가 사운드 파형을 생성하는 중입니다... (최초 기동 시 15~25초 소요)";
           }
         }
@@ -4654,6 +4669,8 @@
         const durRaw = document.getElementById("durationInput").value.trim();
         const bpmRaw = document.getElementById("bgmBpmInput").value.trim();
         const osRaw = document.getElementById("oversampleSelect").value;
+        const bqEl = document.getElementById("bgmQualitySelect");
+        const loopRaw = parseFloat(document.getElementById("bgmLoopMsInput").value || "0");
         const bodyObj = {
           prompt,
           count: parseInt(document.getElementById("countSelect").value, 10),
@@ -4663,8 +4680,9 @@
           preset_id: document.getElementById("presetSelect").value || null,
           set_slug: document.getElementById("setSlugInput").value.trim() || null,
           bpm: bpmRaw ? parseInt(bpmRaw, 10) : null,
-          loop_crossfade_ms: genMode === "bgm" ? parseFloat(document.getElementById("bgmLoopMsInput").value || "1000") : null,
+          loop_crossfade_ms: genMode === "bgm" && loopRaw > 0 ? loopRaw : null,
           oversample_factor: osRaw ? parseInt(osRaw, 10) : null,
+          quality_mode: bqEl ? bqEl.value : "ultra",
         };
         currentQuote = await api("/api/smart-estimate", {
           method: "POST",
@@ -4684,8 +4702,9 @@
             passthrough: "영문 원문",
           };
           const trBadge = trLabels[ar.translator_backend] ? ` · ${trLabels[ar.translator_backend]}` : "";
+          const qualBadge = ar.quality_label_ko ? ` · ${ar.quality_label_ko}` : "";
           document.getElementById("qAutoHeadline").textContent =
-            `✨ 자동 선택: ${modLabel} · ${ar.provider_label_ko} · ${ar.duration_sec}초${trBadge}`;
+            `✨ 자동 선택: ${modLabel} · ${ar.provider_label_ko}${qualBadge} · ${ar.duration_sec}초${trBadge}`;
           document.getElementById("qAutoReason").textContent = ar.reason_ko || "";
           banner.style.display = "block";
         } else {

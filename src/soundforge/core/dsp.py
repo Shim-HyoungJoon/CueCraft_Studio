@@ -64,11 +64,12 @@ def _codec_args_for_preset(preset: AudioPreset | None, dest_suffix: str) -> list
             codec = "pcm_s24le" if preset.bit_depth == 24 else "pcm_s16le"
             args.extend(["-c:a", codec])
         elif preset.format == "ogg":
-            args.extend(["-c:a", "libvorbis", "-q:a", "6"])
+            # q:a 9 (~320 kbps VBR) preserves high-frequency cymbal/string clarity transparently
+            args.extend(["-c:a", "libvorbis", "-q:a", "9"])
         return args
 
     if dest_suffix.lower() == ".ogg":
-        return ["-c:a", "libvorbis", "-q:a", "6"]
+        return ["-c:a", "libvorbis", "-q:a", "9"]
     return ["-c:a", "pcm_s16le"]
 
 
@@ -291,6 +292,12 @@ def process_audio_file(
             inter_probe = probe_audio_metadata(intermediate)
             samples, sr = decode_audio_samples(intermediate, inter_probe)
             orig_channels = samples.shape[1]
+            # Sanitize non-finite samples & eliminate DC bias that wastes mastering headroom
+            samples = np.nan_to_num(samples, nan=0.0, posinf=0.0, neginf=0.0)
+            if samples.shape[0] >= 64:
+                dc_offset = np.mean(samples, axis=0, keepdims=True)
+                if float(np.max(np.abs(dc_offset))) > 1e-4:
+                    samples = samples - dc_offset
 
             # 0) Optional EQ filters (HP/LP cut + 3-band shelf/peak EQ) & algorithmic room reverb
             if options.highpass_hz is not None and options.highpass_hz > 0:
@@ -352,7 +359,7 @@ def process_audio_file(
                     ln_out = tmp_dir_path / "ln_out.wav"
                     sf.write(str(ln_in), samples.astype(np.float32), sr, subtype="FLOAT")
                     tp_target = (
-                        options.true_peak_limit_dbtp
+                        min(float(options.true_peak_limit_dbtp) - 0.2, -1.2)
                         if options.true_peak_limit_dbtp is not None
                         else (preset.max_peak_dbfs - 0.2 if preset is not None else -1.2)
                     )
@@ -391,17 +398,28 @@ def process_audio_file(
                         attenuation_applied_db = round(ceiling_dbfs - measured_peak, 4)
                         samples = samples * (10.0 ** (attenuation_applied_db / 20.0))
 
+            # Final NaN/Inf + digital full-scale clip guard before writing float stage
+            samples = np.clip(
+                np.nan_to_num(samples, nan=0.0, posinf=0.0, neginf=0.0),
+                -0.995,
+                0.995,
+            )
             stage2_wav = tmp_dir_path / "stage2.wav"
             sf.write(str(stage2_wav), samples.astype(np.float32), sr, subtype="FLOAT")
 
             pass2_args = ["-i", str(stage2_wav)]
+            if preset is None or preset.format == "wav":
+                pass2_args.extend(["-af", "aresample=dither_method=triangular"])
             pass2_args.extend(_codec_args_for_preset(preset, dest_path.suffix))
             pass2_args.append(str(tmp_final))
             _run_ffmpeg(pass2_args)
         else:
             args = ["-i", str(working_input)]
-            if stage1_filters:
-                args.extend(["-af", ",".join(stage1_filters)])
+            single_filters = list(stage1_filters)
+            if preset is None or preset.format == "wav":
+                single_filters.append("aresample=dither_method=triangular")
+            if single_filters:
+                args.extend(["-af", ",".join(single_filters)])
             args.extend(_codec_args_for_preset(preset, dest_path.suffix))
             args.append(str(tmp_final))
             _run_ffmpeg(args)

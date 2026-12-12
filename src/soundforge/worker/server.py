@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import base64
 import importlib.util
+import inspect
 import os
 from pathlib import Path
 from typing import Any, Literal
@@ -40,11 +41,13 @@ class GenerateBgmRequest(BaseModel):
 
     model_key: Literal["ace_step_1_5"] = "ace_step_1_5"
     prompt: str = Field(..., min_length=1, max_length=2000)
-    duration_sec: float = Field(default=16.0, ge=2.0, le=300.0)
+    duration_sec: float = Field(default=36.0, ge=2.0, le=300.0)
     bpm: int | None = Field(default=None, ge=40, le=240)
     instrumental: bool = True
     seed: int | None = None
     lyrics: str = ""
+    negative_prompt: str | None = None
+    quality_mode: Literal["ultra", "high", "fast"] = "ultra"
 
 
 class EmbedAudioRequest(BaseModel):
@@ -152,15 +155,30 @@ def create_worker_app(
 
     @worker_app.post("/generate/bgm")
     def generate_bgm(req: GenerateBgmRequest) -> Response:
+        gen_kwargs: dict[str, Any] = {
+            "prompt": req.prompt,
+            "duration_sec": req.duration_sec,
+            "bpm": req.bpm,
+            "instrumental": req.instrumental,
+            "seed": req.seed,
+            "lyrics": req.lyrics,
+        }
         try:
-            output = ace_step_bgm.generate(
-                prompt=req.prompt,
-                duration_sec=req.duration_sec,
-                bpm=req.bpm,
-                instrumental=req.instrumental,
-                seed=req.seed,
-                lyrics=req.lyrics,
+            sig = inspect.signature(ace_step_bgm.generate)
+            params = sig.parameters
+            accepts_var_kw = any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
             )
+            if accepts_var_kw or "negative_prompt" in params:
+                gen_kwargs["negative_prompt"] = req.negative_prompt
+            if accepts_var_kw or "quality_mode" in params:
+                gen_kwargs["quality_mode"] = req.quality_mode
+        except (TypeError, ValueError):
+            gen_kwargs["negative_prompt"] = req.negative_prompt
+            gen_kwargs["quality_mode"] = req.quality_mode
+
+        try:
+            output = ace_step_bgm.generate(**gen_kwargs)
         except RuntimeError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         except ValueError as exc:
@@ -177,6 +195,8 @@ def create_worker_app(
                 "X-SoundForge-Seed": str(output.seed),
                 "X-SoundForge-Duration-Ms": str(output.duration_ms),
                 "X-SoundForge-Cost-Usd": "0.0",
+                "X-SoundForge-Dit-Config": getattr(output, "dit_config", ""),
+                "X-SoundForge-Quality-Mode": getattr(output, "quality_mode", req.quality_mode),
             },
         )
 

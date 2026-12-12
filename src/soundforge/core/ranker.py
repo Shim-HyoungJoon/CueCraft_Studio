@@ -184,6 +184,10 @@ def _qa_safety_score(qa: QAReport) -> float:
     score = 1.0 if qa.verdict == "pass" else 0.72
     if qa.clipping_suspected or qa.inherited_clipping_warning:
         score -= 0.35
+    if qa.true_peak_dbtp is not None and qa.true_peak_dbtp > 0.0:
+        score -= 0.18
+    if qa.crest_factor_db is not None and qa.crest_factor_db < 4.5:
+        score -= 0.12
     if qa.leading_silence_candidate_ms is not None and qa.leading_silence_candidate_ms > 50.0:
         score -= 0.08
     return max(0.05, min(1.0, score))

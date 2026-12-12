@@ -647,6 +647,13 @@ def enrich_prompt_for_generation(prompt: str, *, modality: Modality) -> tuple[st
     return translate_korean_with_dictionary(prompt, modality=modality)
 
 
+_BGM_QUALITY_LABELS_KO: dict[str, str] = {
+    "ultra": "최고품질 마스터 (XL-SFT · 50스텝 · CFG)",
+    "high": "고품질 스튜디오 (SFT · 45스텝 · CFG)",
+    "fast": "빠른 초안 (XL-Turbo · 8스텝)",
+}
+
+
 def route_prompt_automatically(
     *,
     prompt: str,
@@ -664,6 +671,7 @@ def route_prompt_automatically(
     bpm: int | None = None,
     loop_crossfade_ms: float | None = None,
     oversample_factor: int | None = None,
+    quality_mode: Literal["ultra", "high", "fast"] | None = None,
     has_learned_ranker: bool = False,
     llm_http_client: Any | None = None,
 ) -> dict[str, Any]:
@@ -681,6 +689,10 @@ def route_prompt_automatically(
     enriched_prompt = str(tr["prompt_en"])
     eff_slug = (set_slug or "").strip() or str(tr["set_slug"])
     translator_backend = str(tr.get("translator_backend") or "local_dict")
+    eff_quality_mode: Literal["ultra", "high", "fast"] = (
+        quality_mode if quality_mode in ("ultra", "high", "fast") else "ultra"
+    )
+    q_label = _BGM_QUALITY_LABELS_KO[eff_quality_mode]
 
     low = f"{prompt} {enriched_prompt}".lower()
     is_ui = any(
@@ -703,9 +715,9 @@ def route_prompt_automatically(
         job_kind = "bgm"
         selected_provider = "ace_step_1_5"
         reason_ko = (
-            "BGM 요청으로 판단해 ACE-Step 1.5 AI 작곡 모델을 자동 선택했습니다."
+            f"BGM 요청으로 판단해 ACE-Step 1.5 [{q_label}] + 스튜디오 마스터링을 자동 선택했습니다."
             if worker_connected
-            else "BGM 요청으로 판단해 ACE-Step 1.5를 선택했습니다 "
+            else f"BGM 요청으로 판단해 ACE-Step 1.5 [{q_label}]을 선택했습니다 "
             "(생성 전 Modal GPU 워커 연결 필요)."
         )
     elif modality == "ambience":
@@ -724,11 +736,14 @@ def route_prompt_automatically(
             "(워커 연결 필요)."
         )
 
-    # Smart preset selection
+    # Smart preset selection (lossless 24-bit WAV studio master by default for BGM)
+    wants_ogg_loop = (loop_crossfade_ms is not None and float(loop_crossfade_ms) > 0) or (
+        "ogg" in low
+    )
     if preset_id:
         eff_preset = preset_id
     elif modality == "bgm":
-        eff_preset = "bgm_loop"
+        eff_preset = "bgm_loop" if wants_ogg_loop else "bgm_master_wav"
     elif modality == "ambience":
         eff_preset = "ambience_loop"
     elif is_ui:
@@ -736,16 +751,16 @@ def route_prompt_automatically(
     else:
         eff_preset = (bible.default_preset if bible else None) or "unity_3d_sfx"
 
-    # Smart duration selection
+    # Smart duration selection (36s default for BGM so ACE-Step develops full phrasing)
     sug_dur = tr.get("suggested_duration_sec")
     if duration_sec is not None and duration_sec > 0:
         eff_duration = float(duration_sec)
     elif sug_dur is not None:
         max_d = 11.0 if job_kind == "sfx" else 180.0
-        min_d = 0.5 if job_kind == "sfx" else 4.0
+        min_d = 0.5 if job_kind == "sfx" else 24.0
         eff_duration = max(min_d, min(max_d, float(sug_dur)))
     elif modality == "bgm":
-        eff_duration = 24.0
+        eff_duration = 36.0
     elif modality == "ambience":
         eff_duration = 8.0
     elif is_ui:
@@ -755,11 +770,13 @@ def route_prompt_automatically(
     else:
         eff_duration = 1.5
 
+    eff_bpm = bpm if bpm is not None else (tr.get("suggested_bpm") if job_kind == "bgm" else None)
     eff_oversample = max(1, min(3, int(oversample_factor))) if oversample_factor is not None else 1
+    # Do not force beat-unaligned 1000ms loop overlap unless user explicitly requested one
     eff_loop_ms = (
         float(loop_crossfade_ms)
-        if loop_crossfade_ms is not None
-        else (1000.0 if job_kind == "bgm" else None)
+        if (loop_crossfade_ms is not None and float(loop_crossfade_ms) > 0)
+        else None
     )
 
     return {
@@ -773,9 +790,11 @@ def route_prompt_automatically(
         "original_prompt": prompt.strip(),
         "enriched_prompt": enriched_prompt,
         "translator_backend": translator_backend,
-        "bpm": bpm,
+        "bpm": eff_bpm,
         "loop_crossfade_ms": eff_loop_ms,
         "oversample_factor": eff_oversample,
+        "quality_mode": eff_quality_mode if job_kind == "bgm" else None,
+        "quality_label_ko": q_label if job_kind == "bgm" else None,
         "worker_connected": worker_connected,
         "reason_ko": reason_ko,
         "style_bucket_key": game_profile.style_bucket_key if game_profile else "",

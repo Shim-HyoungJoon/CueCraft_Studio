@@ -342,6 +342,9 @@ def inspect_audio_file(
     crest_factor_db = measure_crest_factor_db(samples)
     band_energy_db = measure_band_energies_db(samples, sr)
     is_loop_role = (preset.role if preset else role) in ("bgm", "ambience")
+    enforce_loop_seam = (
+        preset.preset_id in ("bgm_loop", "ambience_loop") if preset is not None else is_loop_role
+    )
     loop_seam_diff_db = measure_loop_seam_diff_db(samples, sr) if is_loop_role else None
     clipping_runs = detect_clipping_runs(samples, sr)
     clipping_suspected = len(clipping_runs) > 0
@@ -399,7 +402,7 @@ def inspect_audio_file(
         verdict = "needs_review"
 
     # 4. Loop seam & LUFS target checks for BGM / Ambience
-    if is_loop_role and loop_seam_diff_db is not None and loop_seam_diff_db > 6.0:
+    if enforce_loop_seam and loop_seam_diff_db is not None and loop_seam_diff_db > 6.0:
         warnings.append(
             f"Loop wrap boundary RMS jump is {loop_seam_diff_db:.1f} dB (> 6.0 dB); "
             "apply loop_crossfade_ms and verify with Loop Seam Jump before approval."

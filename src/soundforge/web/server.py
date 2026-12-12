@@ -80,6 +80,7 @@ class SmartEstimateRequest(BaseModel):
     bpm: int | None = Field(default=None, ge=40, le=240)
     loop_crossfade_ms: float | None = Field(default=None, ge=0.0, le=5000.0)
     oversample_factor: int | None = Field(default=None, ge=1, le=3)
+    quality_mode: Literal["ultra", "high", "fast"] | None = None
 
 
 class BatchEstimateItemRequest(BaseModel):
@@ -115,13 +116,16 @@ class EstimateBgmRequest(BaseModel):
     prompt: str = Field(..., min_length=1)
     set_slug: str | None = None
     count: int = Field(default=1, ge=1, le=5)
-    duration_sec: float = Field(default=16.0, ge=2.0, le=300.0)
+    duration_sec: float = Field(default=36.0, ge=2.0, le=300.0)
     bpm: int | None = Field(default=None, ge=40, le=240)
     instrumental: bool = True
-    loop_crossfade_ms: float | None = Field(default=1000.0, ge=0.0, le=5000.0)
-    preset_id: str = "bgm_loop"
+    loop_crossfade_ms: float | None = Field(default=None, ge=0.0, le=5000.0)
+    preset_id: str = "bgm_master_wav"
     provider_override: str | None = None
     export_subdir: str | None = None
+    quality_mode: Literal["ultra", "high", "fast"] = "ultra"
+    oversample_factor: int = Field(default=1, ge=1, le=3)
+    allow_paid_oversample: bool = False
 
 
 class UpdateWorkerConfigRequest(BaseModel):
@@ -824,7 +828,7 @@ def create_web_app(
             "bgm_providers": [
                 {
                     "key": "ace_step_1_5",
-                    "label": "ACE-Step 1.5 (AI BGM · MIT 상업 안전)",
+                    "label": "ACE-Step 1.5 XL-SFT (최고품질 AI BGM · MIT 상업 안전)",
                     "commercial_cleared": True,
                 },
             ],
@@ -875,6 +879,7 @@ def create_web_app(
                 bpm=req.bpm,
                 loop_crossfade_ms=req.loop_crossfade_ms,
                 oversample_factor=req.oversample_factor,
+                quality_mode=req.quality_mode,
                 http_client=worker_http_client,
             )
         except (
@@ -1017,6 +1022,9 @@ def create_web_app(
                 preset_id=req.preset_id,
                 provider_override=req.provider_override,
                 export_subdir=req.export_subdir,
+                quality_mode=req.quality_mode,
+                oversample_factor=req.oversample_factor,
+                allow_paid_oversample=req.allow_paid_oversample,
                 http_client=worker_http_client,
             )
         except (

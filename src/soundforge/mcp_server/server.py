@@ -141,13 +141,16 @@ def create_mcp_server(
         project_path: str | None = None,
         set_slug: str | None = None,
         count: int = 1,
-        duration_sec: float = 16.0,
+        duration_sec: float = 36.0,
         bpm: int | None = None,
         instrumental: bool = True,
-        loop_crossfade_ms: float | None = 1000.0,
-        preset_id: str = "bgm_loop",
+        loop_crossfade_ms: float | None = None,
+        preset_id: str = "bgm_master_wav",
         provider: str | None = None,
         export_subdir: str | None = None,
+        quality_mode: Literal["ultra", "high", "fast"] = "ultra",
+        oversample_factor: int = 1,
+        allow_paid_oversample: bool = False,
     ) -> dict[str, Any]:
         """Dry-run BGM/ambience quote returning quote_id, MIT license, and estimated max cost."""
         svc = _open_svc(project_path)
@@ -162,6 +165,9 @@ def create_mcp_server(
             preset_id=preset_id,
             provider_override=provider,
             export_subdir=export_subdir,
+            quality_mode=quality_mode,
+            oversample_factor=oversample_factor,
+            allow_paid_oversample=allow_paid_oversample,
             http_client=worker_http_client,
         )
 

@@ -145,6 +145,8 @@ class BaseAudioProvider(ABC):
         instrumental: bool = True,
         seed: int | None = None,
         lyrics: str = "",
+        negative_prompt: str | None = None,
+        quality_mode: str = "ultra",
     ) -> GeneratedAudioArtifact:
         """Generate a single BGM/ambience candidate and return raw audio bytes."""
         raise NotImplementedError(

@@ -1085,6 +1085,7 @@ class SoundForgeService:
         bpm: int | None = None,
         loop_crossfade_ms: float | None = None,
         oversample_factor: int | None = None,
+        quality_mode: Literal["ultra", "high", "fast"] | None = None,
         provider_instance: Any | None = None,
         http_client: Any | None = None,
     ) -> dict[str, Any]:
@@ -1109,6 +1110,7 @@ class SoundForgeService:
             bpm=bpm,
             loop_crossfade_ms=loop_crossfade_ms,
             oversample_factor=oversample_factor,
+            quality_mode=quality_mode,
             has_learned_ranker=has_ranker,
         )
 
@@ -1125,6 +1127,8 @@ class SoundForgeService:
                 loop_crossfade_ms=route["loop_crossfade_ms"],
                 preset_id=route["preset_id"],
                 provider_override=route["provider_key"],
+                quality_mode=route["quality_mode"] or "ultra",
+                oversample_factor=route["oversample_factor"],
                 provider_instance=provider_instance,
                 http_client=http_client,
             )
@@ -1207,13 +1211,16 @@ class SoundForgeService:
         set_slug: str | None = None,
         display_name: str = "",
         count: int = 1,
-        duration_sec: float = 16.0,
+        duration_sec: float = 36.0,
         bpm: int | None = None,
         instrumental: bool = True,
-        loop_crossfade_ms: float | None = 1000.0,
-        preset_id: str = "bgm_loop",
+        loop_crossfade_ms: float | None = None,
+        preset_id: str = "bgm_master_wav",
         provider_override: str | None = None,
         export_subdir: str | None = None,
+        quality_mode: Literal["ultra", "high", "fast"] = "ultra",
+        oversample_factor: int = 1,
+        allow_paid_oversample: bool = False,
         provider_instance: Any | None = None,
         http_client: Any | None = None,
     ) -> dict[str, Any]:
@@ -1230,6 +1237,9 @@ class SoundForgeService:
             preset_id=preset_id,
             provider_override=provider_override,
             export_subdir=export_subdir,
+            quality_mode=quality_mode,
+            oversample_factor=oversample_factor,
+            allow_paid_oversample=allow_paid_oversample,
             provider_instance=provider_instance,
             http_client=http_client,
         )
