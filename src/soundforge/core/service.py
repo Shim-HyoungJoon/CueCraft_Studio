@@ -674,6 +674,7 @@ class SoundForgeService:
         options: ProcessOptions,
         *,
         display_name: str = "",
+        auto_game_spec: bool = False,
     ) -> tuple[VersionRecord, QAReport]:
         """Create a non-destructive derived child version with DSP edits + verified QA."""
         parent = self.store.get_version(version_id)
@@ -696,6 +697,8 @@ class SoundForgeService:
             options,
             preset=preset,
         )
+        if auto_game_spec:
+            applied_params["auto_game_spec"] = True
         file_sha = sha256_file(dest_abs)
 
         # Propagate clipping suspicion from parent/ancestors (gain reduction never repairs clipping)
@@ -711,7 +714,9 @@ class SoundForgeService:
 
         eff_display = " ".join(display_name.strip().split())[:100]
         if not eff_display and parent.display_name:
-            base_lbl = parent.display_name
+            base_lbl = parent.display_name.strip()
+            if base_lbl.startswith("[게임규격]"):
+                base_lbl = base_lbl[len("[게임규격]") :].strip()
             for sep in (" · 게임규격", " (수정"):
                 if sep in base_lbl:
                     base_lbl = base_lbl.split(sep, 1)[0].strip()

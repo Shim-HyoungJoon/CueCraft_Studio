@@ -417,8 +417,9 @@ def execute_sfx_job(
                     preset_id=preset.preset_id,
                 ),
                 display_name=(
-                    f"{raw_ver.display_name} · 게임규격" if raw_ver.display_name else ""
+                    f"[게임규격]{raw_ver.display_name}"[:100] if raw_ver.display_name else ""
                 ),
+                auto_game_spec=True,
             )
             derived_ver_id = derived_ver.id
             final_qa = derived_qa
@@ -828,8 +829,11 @@ def execute_bgm_job(
                             preset_id=preset.preset_id,
                         ),
                         display_name=(
-                            f"{raw_ver.display_name} · 게임규격" if raw_ver.display_name else ""
+                            f"[게임규격]{raw_ver.display_name}"[:100]
+                            if raw_ver.display_name
+                            else ""
                         ),
+                        auto_game_spec=True,
                     )
                     derived_ver_id = derived_ver.id
                     final_qa = derived_qa

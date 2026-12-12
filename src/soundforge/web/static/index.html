@@ -2430,6 +2430,9 @@
     let versionMap = {};
     let assetByVersion = {};
     let setByVersion = {};
+    let promotedRawToChild = {};
+    let promotedChildToRaw = {};
+    let visibleVersionIds = [];
     const COLLAPSED_STORAGE_KEY = "cuecraft_collapsed_sets";
     const COLLAPSED_PROJ_STORAGE_KEY = "cuecraft_collapsed_projects";
     const COLLAPSED_VER_STORAGE_KEY = "cuecraft_collapsed_versions";
@@ -3169,11 +3172,14 @@
           document.getElementById("slotBBtn").classList.remove("active");
         }
 
-        const targetId = selectVersionId || currentVersionId;
+        let targetId = selectVersionId || currentVersionId;
+        if (targetId && promotedRawToChild[targetId]) {
+          targetId = promotedRawToChild[targetId];
+        }
         if (targetId && versionMap[targetId]) {
           await selectVersion(targetId);
         } else {
-          const allIds = Object.keys(versionMap);
+          const allIds = visibleVersionIds.length > 0 ? visibleVersionIds : Object.keys(versionMap);
           if (allIds.length > 0) {
             await selectVersion(allIds[allIds.length - 1]);
           } else {
@@ -3510,8 +3516,39 @@
       await refreshState(currentVersionId, activeProjectId);
     }
 
-    function versionLabelOf(v) {
-      return (v && v.display_name && v.display_name.trim()) ? v.display_name.trim() : (v ? v.id : "");
+    function isAutoGameSpecVersion(v) {
+      if (!v || v.kind !== "derived" || !v.parent_version_id) return false;
+      const ep = v.edit_params || {};
+      if (ep.auto_game_spec === true) return true;
+      if (!ep.attenuate_peak_to_preset) return false;
+      const manualKeys = [
+        "start_ms", "end_ms", "fade_in_ms", "fade_out_ms", "explicit_gain_db",
+        "eq_low_db", "eq_mid_db", "eq_high_db", "highpass_hz", "lowpass_hz",
+        "comp_ratio", "deharsh_amount", "room_mix", "use_loudnorm",
+      ];
+      return manualKeys.every(k => !ep[k]);
+    }
+
+    function versionLabelOf(v, fallbackBaseName = "") {
+      if (!v) return "";
+      const rawDisp = (v.display_name && v.display_name.trim()) ? v.display_name.trim() : "";
+      if (rawDisp) {
+        if (rawDisp.endsWith(" · 게임규격")) {
+          const base = rawDisp.slice(0, -(" · 게임규격".length)).trim();
+          return base ? `[게임규격]${base}` : rawDisp;
+        }
+        return rawDisp;
+      }
+      if (isAutoGameSpecVersion(v)) {
+        const p = v.parent_version_id ? versionMap[v.parent_version_id] : null;
+        const pDisp =
+          (fallbackBaseName && fallbackBaseName.trim()) ||
+          ((p && p.display_name && p.display_name.trim()) ? p.display_name.trim() : "");
+        if (pDisp) return `[게임규격]${pDisp}`;
+        const baseSlug = String(v.id || "").replace(/@v\d+$/, "");
+        return `[게임규격]${baseSlug || v.id}`;
+      }
+      return v.id || "";
     }
 
     function setLabelOf(s) {
@@ -3604,7 +3641,9 @@
     async function deleteVersion(versionId, projectId = null) {
       if (!versionId) return;
       const pid = projectId || activeProjectId;
-      if (!confirm(`'${versionId}' 버전을 삭제할까요?\n(이미 게임 폴더로 내보낸 파일은 유지됩니다.)`)) return;
+      const vObj = pid === activeProjectId ? versionMap[versionId] : null;
+      const dispLabel = vObj ? versionLabelOf(vObj) : versionId;
+      if (!confirm(`'${dispLabel}' 버전을 삭제할까요?\n(이미 게임 폴더로 내보낸 파일은 유지됩니다.)`)) return;
       try {
         if (pid === activeProjectId && currentVersionId === versionId) stopAudio();
         delete bufferCache[`${pid}::${versionId}`];
@@ -3613,7 +3652,7 @@
           headers: projectHeaders({}, pid),
         });
         if (pid === activeProjectId && currentVersionId === versionId) currentVersionId = null;
-        showToast(`삭제 완료: ${versionId}`);
+        showToast(`삭제 완료: ${dispLabel}`);
         await refreshState(currentVersionId, activeProjectId);
       } catch (err) {
         showToast("삭제 실패: " + err.message, true);
@@ -3683,6 +3722,9 @@
       versionMap = {};
       assetByVersion = {};
       setByVersion = {};
+      promotedRawToChild = {};
+      promotedChildToRaw = {};
+      visibleVersionIds = [];
       const container = document.getElementById("treeContainer");
       const query = (document.getElementById("libSearch").value || "").trim().toLowerCase();
       const projects = (appState && appState.projects && appState.projects.length > 0)
@@ -3721,8 +3763,6 @@
           const orderedNodes = [];
           for (const a of (s.assets || [])) {
             for (const v of (a.versions || [])) {
-              projTotalVers++;
-              totalAllVers++;
               if (isActiveProj) {
                 versionMap[v.id] = v;
                 assetByVersion[v.id] = a;
@@ -3743,6 +3783,39 @@
               roots.push(node);
             }
           }
+
+          // Consolidate (raw v1 + auto game-spec v2) into a single top-level [게임규격] item
+          const hiddenRawIds = new Set();
+          const displayRoots = [];
+          for (const root of roots) {
+            if (root.v.kind === "raw" && root.children.length > 0) {
+              const autoIdx = root.children.findIndex(c => isAutoGameSpecVersion(c.v));
+              if (autoIdx >= 0) {
+                const promoted = root.children[autoIdx];
+                const otherChildren = root.children.filter((_, i) => i !== autoIdx);
+                if (otherChildren.length > 0) {
+                  promoted.children = [...otherChildren, ...promoted.children];
+                }
+                promoted.fallbackBaseName = (root.v.display_name || "").trim();
+                hiddenRawIds.add(root.v.id);
+                if (isActiveProj) {
+                  promotedRawToChild[root.v.id] = promoted.v.id;
+                  promotedChildToRaw[promoted.v.id] = root.v.id;
+                }
+                displayRoots.push(promoted);
+                continue;
+              }
+            }
+            displayRoots.push(root);
+          }
+
+          function countVisibleSubtree(node) {
+            projTotalVers++;
+            totalAllVers++;
+            if (isActiveProj) visibleVersionIds.push(node.v.id);
+            for (const c of node.children) countVisibleSubtree(c);
+          }
+          for (const r of displayRoots) countVisibleSubtree(r);
 
           // Only auto-expand ancestors once when a newly saved child version is revealed
           if (isActiveProj && pendingRevealVersionId && nodeById[pendingRevealVersionId]) {
@@ -3834,7 +3907,7 @@
 
             const main = document.createElement("div");
             main.className = "ver-main";
-            const verLabel = versionLabelOf(v);
+            const verLabel = versionLabelOf(v, node.fallbackBaseName || "");
             const nameEl = document.createElement("div");
             nameEl.className = "ver-name";
             nameEl.textContent = verLabel;
@@ -3909,7 +3982,7 @@
             return wrap;
           }
 
-          for (const root of roots) {
+          for (const root of displayRoots) {
             const el = renderVersionNode(root, 0);
             if (el) itemsWrap.appendChild(el);
           }
@@ -4086,6 +4159,9 @@
 
     async function selectVersion(versionId) {
       stopAudio();
+      if (promotedRawToChild[versionId]) {
+        versionId = promotedRawToChild[versionId];
+      }
       currentVersionId = versionId;
       renderTree();
       const v = versionMap[versionId];
@@ -4098,11 +4174,13 @@
       const curTitleEl = document.getElementById("curVerId");
       curTitleEl.textContent = curLabel;
       curTitleEl.title = curLabel !== v.id ? `내부 ID: ${v.id}` : v.id;
-      const parentObj = v.parent_version_id ? versionMap[v.parent_version_id] : null;
-      document.getElementById("curParent").textContent =
-        v.parent_version_id
-          ? `← ${parentObj ? versionLabelOf(parentObj) : v.parent_version_id}`
-          : "원본";
+      const isPromotedRoot = Boolean(promotedChildToRaw[v.id]) || isAutoGameSpecVersion(v);
+      const parentObj = (!isPromotedRoot && v.parent_version_id) ? versionMap[v.parent_version_id] : null;
+      document.getElementById("curParent").textContent = isPromotedRoot
+        ? "게임규격 자동변환"
+        : (v.parent_version_id
+            ? `← ${parentObj ? versionLabelOf(parentObj) : v.parent_version_id}`
+            : "원본");
       document.getElementById("curSpecPill").textContent =
         `${v.sample_rate / 1000}kHz · ${v.channels === 1 ? "Mono" : "Stereo"} · ${fmtDur(v.duration_ms)} · ${v.license_id}`;
 
@@ -5207,7 +5285,8 @@
         info.className = "batch-tray-info";
         const title = document.createElement("div");
         title.className = "batch-tray-title";
-        title.textContent = `${item.prompt} (${item.version_id})`;
+        const trayVerObj = versionMap[item.version_id];
+        title.textContent = trayVerObj ? versionLabelOf(trayVerObj) : `${item.prompt} (${item.version_id})`;
         const sub = document.createElement("div");
         sub.className = "batch-tray-sub";
         const durTxt = item.duration_ms ? fmtDur(item.duration_ms) : "";

@@ -606,11 +606,42 @@ class StateStore:
             current = parent
         return ancestors
 
+    @staticmethod
+    def _is_auto_game_spec_edit_params(edit_params: dict[str, Any]) -> bool:
+        """Return True if edit_params came from automatic preset conversion (not a manual edit)."""
+        if not edit_params:
+            return False
+        if edit_params.get("auto_game_spec") is True:
+            return True
+        if not edit_params.get("attenuate_peak_to_preset"):
+            return False
+        manual_keys = (
+            "start_ms",
+            "end_ms",
+            "fade_in_ms",
+            "fade_out_ms",
+            "explicit_gain_db",
+            "eq_low_db",
+            "eq_mid_db",
+            "eq_high_db",
+            "highpass_hz",
+            "lowpass_hz",
+            "comp_ratio",
+            "deharsh_amount",
+            "room_mix",
+            "use_loudnorm",
+        )
+        return all(not edit_params.get(k) for k in manual_keys)
+
     def delete_version(self, version_id: str) -> dict[str, Any]:
         """Atomically delete a version (re-linking children & pruning empty asset/set)."""
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT id, asset_id, parent_version_id, rel_path FROM versions WHERE id = ?",
+                """
+                SELECT id, asset_id, parent_version_id, kind, rel_path, edit_params_json
+                FROM versions
+                WHERE id = ?
+                """,
                 (version_id,),
             ).fetchone()
             if row is None:
@@ -618,11 +649,24 @@ class StateStore:
 
             asset_id = str(row["asset_id"])
             parent_id = row["parent_version_id"]
+            kind = str(row["kind"])
+            try:
+                edit_params = json.loads(row["edit_params_json"] or "{}")
+            except Exception:
+                edit_params = {}
+
+            child_count = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM versions WHERE parent_version_id = ?",
+                    (version_id,),
+                ).fetchone()[0]
+            )
             asset_row = conn.execute(
                 "SELECT set_id, slug FROM assets WHERE id = ?", (asset_id,)
             ).fetchone()
             set_id = str(asset_row["set_id"]) if asset_row is not None else None
 
+            deleted_ids: list[str] = [version_id]
             rel_paths: list[str] = []
             if row["rel_path"]:
                 rel_paths.append(str(row["rel_path"]))
@@ -644,6 +688,46 @@ class StateStore:
                 (version_id,),
             )
             conn.execute("DELETE FROM versions WHERE id = ?", (version_id,))
+
+            # If deleting an auto-converted game-spec version with no manual edits underneath,
+            # also clean up its hidden raw parent so it does not reappear as a ghost item.
+            if (
+                kind == "derived"
+                and parent_id is not None
+                and child_count == 0
+                and self._is_auto_game_spec_edit_params(edit_params)
+            ):
+                p_row = conn.execute(
+                    "SELECT id, kind, parent_version_id, rel_path FROM versions WHERE id = ?",
+                    (parent_id,),
+                ).fetchone()
+                if (
+                    p_row is not None
+                    and p_row["kind"] == "raw"
+                    and p_row["parent_version_id"] is None
+                ):
+                    rem_parent_children = int(
+                        conn.execute(
+                            "SELECT COUNT(*) FROM versions WHERE parent_version_id = ?",
+                            (parent_id,),
+                        ).fetchone()[0]
+                    )
+                    if rem_parent_children == 0:
+                        if p_row["rel_path"]:
+                            rel_paths.append(str(p_row["rel_path"]))
+                        for qr in conn.execute(
+                            "SELECT spectrogram_rel_path FROM qa_reports WHERE version_id = ?",
+                            (parent_id,),
+                        ).fetchall():
+                            if qr["spectrogram_rel_path"]:
+                                rel_paths.append(str(qr["spectrogram_rel_path"]))
+                        conn.execute("DELETE FROM exports WHERE version_id = ?", (parent_id,))
+                        conn.execute(
+                            "UPDATE adoption_logs SET version_id = NULL WHERE version_id = ?",
+                            (parent_id,),
+                        )
+                        conn.execute("DELETE FROM versions WHERE id = ?", (parent_id,))
+                        deleted_ids.append(str(parent_id))
 
             # Prune empty asset & empty set so sidebar stays clean
             pruned_asset = False
@@ -676,8 +760,8 @@ class StateStore:
                         pruned_set = True
 
             return {
-                "deleted_version_ids": [version_id],
-                "deleted_count": 1,
+                "deleted_version_ids": deleted_ids,
+                "deleted_count": len(deleted_ids),
                 "removed_rel_paths": rel_paths,
                 "pruned_asset": pruned_asset,
                 "pruned_set": pruned_set,
