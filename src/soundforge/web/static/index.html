@@ -3531,22 +3531,24 @@
 
     function versionLabelOf(v, fallbackBaseName = "") {
       if (!v) return "";
-      const rawDisp = (v.display_name && v.display_name.trim()) ? v.display_name.trim() : "";
+      let rawDisp = (v.display_name && v.display_name.trim()) ? v.display_name.trim() : "";
       if (rawDisp) {
-        if (rawDisp.endsWith(" · 게임규격")) {
-          const base = rawDisp.slice(0, -(" · 게임규격".length)).trim();
-          return base ? `[게임규격]${base}` : rawDisp;
+        if (rawDisp.startsWith("[게임규격]")) {
+          rawDisp = rawDisp.slice("[게임규격]".length).trim();
         }
-        return rawDisp;
+        if (rawDisp.endsWith(" · 게임규격")) {
+          rawDisp = rawDisp.slice(0, -(" · 게임규격".length)).trim();
+        }
+        if (rawDisp) return rawDisp;
       }
       if (isAutoGameSpecVersion(v)) {
         const p = v.parent_version_id ? versionMap[v.parent_version_id] : null;
         const pDisp =
           (fallbackBaseName && fallbackBaseName.trim()) ||
           ((p && p.display_name && p.display_name.trim()) ? p.display_name.trim() : "");
-        if (pDisp) return `[게임규격]${pDisp}`;
+        if (pDisp) return pDisp;
         const baseSlug = String(v.id || "").replace(/@v\d+$/, "");
-        return `[게임규격]${baseSlug || v.id}`;
+        return baseSlug || v.id;
       }
       return v.id || "";
     }
@@ -4177,7 +4179,7 @@
       const isPromotedRoot = Boolean(promotedChildToRaw[v.id]) || isAutoGameSpecVersion(v);
       const parentObj = (!isPromotedRoot && v.parent_version_id) ? versionMap[v.parent_version_id] : null;
       document.getElementById("curParent").textContent = isPromotedRoot
-        ? "게임규격 자동변환"
+        ? "원본"
         : (v.parent_version_id
             ? `← ${parentObj ? versionLabelOf(parentObj) : v.parent_version_id}`
             : "원본");
